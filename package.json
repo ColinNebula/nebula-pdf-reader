@@ -7,7 +7,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "deploy": "npm run build && gh-pages -d dist"
+    "deploy": "npm run build && gh-pages -d dist",
+    "build:app": "tsc --noEmit && cross-env ELECTRON=1 vite build",
+    "electron:dev": "concurrently -k -n vite,electron \"vite --port 5173 --strictPort\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "electron:start": "npm run build:app && electron .",
+    "electron:pack": "npm run build:app && electron-builder --dir",
+    "electron:dist": "npm run build:app && electron-builder"
   },
   "dependencies": {
     "lucide-react": "^1.94.0",
@@ -17,13 +22,72 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vite-pwa/assets-generator": "^2.0.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "gh-pages": "^6.3.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "wait-on": "^9.5.1"
+  },
+  "main": "electron/main.mjs",
+  "description": "Read, annotate, reorganize, sign and redact PDFs — privately.",
+  "author": {
+    "name": "Colin Nebula",
+    "url": "https://github.com/ColinNebula"
+  },
+  "homepage": "https://github.com/ColinNebula/nebula-pdf-reader",
+  "license": "GPL-2.0-only",
+  "build": {
+    "appId": "com.colinnebula.nebulapdf",
+    "productName": "Nebula PDF",
+    "copyright": "Copyright © Colin Nebula",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "dist-app/**",
+      "package.json"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "mimeType": "application/pdf",
+        "role": "Editor"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office"
+    }
   }
 }

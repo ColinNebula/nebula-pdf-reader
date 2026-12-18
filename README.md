@@ -4,6 +4,7 @@
 
 # Nebula PDF
 
+
 **Read, annotate, reorganize, sign and redact PDFs — privately, in your browser.**
 
 An installable, offline-capable Progressive Web App. No uploads, no accounts, no server: your documents never leave your device.
@@ -11,6 +12,8 @@ An installable, offline-capable Progressive Web App. No uploads, no accounts, no
 [Live app](https://colinnebula.github.io/nebula-pdf-reader/) · [Report a bug](https://github.com/ColinNebula/nebula-pdf-reader/issues) · [Support the project](#-support-the-project)
 
 </div>
+
+<img width="1344" height="863" alt="npdf-screenshot_01" src="https://github.com/user-attachments/assets/e4914527-01f5-460f-b387-10d4bd59f3f2" />
 
 ---
 

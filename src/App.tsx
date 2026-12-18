@@ -548,6 +548,10 @@ export default function App() {
     deleteSel: () => selection && deleteAnnotation(selection.page, selection.id),
   };
 
+  useEffect(() => {
+    document.title = pdf ? `${fileName} — Nebula PDF` : 'Nebula PDF';
+  }, [pdf, fileName]);
+
   // ------------------------------------------------------------------ PWA
 
   const pwa = usePwa();

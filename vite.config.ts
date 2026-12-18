@@ -6,12 +6,16 @@ import { VitePWA } from 'vite-plugin-pwa';
 const PROD_BASE = '/nebula-pdf-reader/';
 
 export default defineConfig(({ command }) => {
-  const base = command === 'build' ? PROD_BASE : '/';
+  // `ELECTRON=1` builds the desktop bundle: served from the custom app:// protocol
+  // at the root, with no service worker (the app is already local).
+  const desktop = !!process.env.ELECTRON;
+  const base = command === 'build' && !desktop ? PROD_BASE : '/';
   return {
   base,
   plugins: [
     react(),
     VitePWA({
+      disable: desktop,
       // 'prompt' so an update never reloads the page out from under unsaved edits.
       registerType: 'prompt',
       includeAssets: ['favicon.ico', 'apple-touch-icon-180x180.png', 'nebula-pdf.png'],
@@ -46,6 +50,6 @@ export default defineConfig(({ command }) => {
       devOptions: { enabled: false },
     }),
   ],
-  build: { target: 'esnext' },
+  build: { target: 'esnext', outDir: desktop ? 'dist-app' : 'dist' },
 };
 });

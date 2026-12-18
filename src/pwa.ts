@@ -48,7 +48,8 @@ interface LaunchParams {
   files: { getFile: () => Promise<File> }[];
 }
 
-// Receives PDFs opened through the OS ("Open with" / double-click) once installed.
+// Receives PDFs opened through the OS: "Open with" for the installed PWA, or
+// file associations / File > Open in the Electron desktop app.
 export function useLaunchFiles(onFile: (f: File) => void) {
   useEffect(() => {
     const q = (window as unknown as { launchQueue?: { setConsumer: (cb: (p: LaunchParams) => void) => void } }).launchQueue;
@@ -56,5 +57,8 @@ export function useLaunchFiles(onFile: (f: File) => void) {
       const handle = params.files[0];
       if (handle) onFile(await handle.getFile());
     });
+    window.nebulaDesktop?.onOpenFile(({ name, data }) =>
+      onFile(new File([data.slice().buffer], name, { type: 'application/pdf' })),
+    );
   }, [onFile]);
 }
