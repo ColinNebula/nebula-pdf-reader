@@ -269,7 +269,7 @@ Nebula PDF is free, open and built in my spare time. If it saves you a trip to a
 | --- | --- |
 | **GitHub** | [github.com/ColinNebula](https://github.com/ColinNebula) — star the repo, follow, or sponsor |
 | **PayPal** | [https://paypal.me/ColinNebula](https://paypal.me/ColinNebula) 
-| **Ko-fi** | [ko-fi.com/ColinNebula](http://kofi.com/ColinNebula) 
+| **Ko-fi** | [ko-fi.com/ColinNebula](https://ko-fi.com/colinnebula) 
 
 Starring the repository and sharing the app helps just as much. Thank you!
 
