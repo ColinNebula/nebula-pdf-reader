@@ -24,6 +24,7 @@ interface Props {
   onEdit: (id: string | null) => void;
   onDelete: (id: string) => void;
   onToolDone: () => void;
+  onTextClick: (x: number, y: number) => void; // view-space point, in edit-text mode
 }
 
 const isCancel = (e: unknown) => (e as { name?: string })?.name === 'RenderingCancelledException';
@@ -103,10 +104,15 @@ export default function PageView(p: Props) {
   return (
     <div
       ref={ref}
-      className="page"
+      className={`page${p.tool === 'edittext' ? ' edit-text' : ''}`}
       data-page={index}
       style={{ width: width * scale, height: height * scale, ['--scale-factor' as string]: scale, ['--user-unit' as string]: 1 }}
       onPointerDown={() => p.onSelect(null)}
+      onClick={(e) => {
+        if (p.tool !== 'edittext' || (e.target as Element).closest('.annotation-layer')) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        p.onTextClick((e.clientX - r.left) / scale, (e.clientY - r.top) / scale);
+      }}
     >
       <div ref={canvasHost} className="page-canvas" />
       <div ref={textHost} className="page-text" />

@@ -9,7 +9,8 @@ export type { PDFDocumentProxy };
 
 // pdf.js transfers the buffer to its worker, so always hand it a copy.
 export function openPdfjs(bytes: Uint8Array) {
-  return pdfjs.getDocument({ data: bytes.slice() });
+  // fontExtraProperties exposes real font names, used to pick bold/italic/serif for text edits.
+  return pdfjs.getDocument({ data: bytes.slice(), fontExtraProperties: true });
 }
 
 export interface PageSize {

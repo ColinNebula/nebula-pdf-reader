@@ -25,6 +25,7 @@ import {
   type PageOp,
 } from './pdf/edit';
 import { newId } from './pdf/geometry';
+import { findTextAt, type TextEditAnnotation } from './pdf/textEdit';
 import { useLaunchFiles, usePwa } from './pwa';
 import type { Annotation, AnnotationMap, Selection, Tool } from './types';
 
@@ -55,6 +56,22 @@ function download(bytes: Uint8Array, name: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// Most common colour among a few pixels just left of the text, as "#rrggbb".
+function sampleColor(canvas: HTMLCanvasElement | null | undefined, scale: number, x: number, y: number) {
+  const ctx = canvas?.getContext('2d');
+  if (!canvas || !ctx) return '#ffffff';
+  const k = (canvas.width / (parseFloat(canvas.style.width) || canvas.width)) * scale;
+  const counts = new Map<string, number>();
+  for (const [dx, dy] of [[0, 0], [-3, 0], [-6, 0], [0, -2], [0, 2]]) {
+    const px = Math.max(0, Math.min(canvas.width - 1, Math.round((x + dx) * k)));
+    const py = Math.max(0, Math.min(canvas.height - 1, Math.round((y + dy) * k)));
+    const [r, g, b, a] = ctx.getImageData(px, py, 1, 1).data;
+    const hex = a ? '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('') : '#ffffff';
+    counts.set(hex, (counts.get(hex) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
 }
 
 const readFile = async (f: File) => new Uint8Array(await f.arrayBuffer());
@@ -90,6 +107,9 @@ export default function App() {
   const [fontSize, setFontSize] = useState(14);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [editing, setEditing] = useState<Selection | null>(null);
+  // A text edit that has been started but not yet changed; only enters the undo history once it differs from the original.
+  const [draft, setDraft] = useState<{ page: number; a: TextEditAnnotation } | null>(null);
+  const editHintShown = useRef(false);
   const [sideTab, setSideTab] = useState<'pages' | 'forms'>('pages');
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<number[]>([]);
@@ -274,10 +294,13 @@ export default function App() {
     setSelection({ page, id: a.id });
   };
 
-  const changeAnnotation = (page: number, a: Annotation) =>
+  const changeAnnotation = (page: number, a: Annotation) => {
+    if (draft && a.id === draft.a.id && a.type === 'textedit') return setDraft({ page, a });
     hist.setLive((m) => ({ ...m, [page]: (m[page] ?? []).map((x) => (x.id === a.id ? a : x)) }));
+  };
 
   const deleteAnnotation = (page: number, id: string) => {
+    if (!annotations[page]?.some((x) => x.id === id)) return; // e.g. an unchanged draft
     commitAnnotations((m) => ({ ...m, [page]: (m[page] ?? []).filter((x) => x.id !== id) }));
     setSelection(null);
     setEditing(null);
@@ -288,7 +311,28 @@ export default function App() {
     [selection, annotations],
   );
 
+  const finishDraft = () => {
+    if (!draft) return;
+    const d = draft;
+    setDraft(null);
+    if (d.a.text !== d.a.original) addAnnotation(d.page, d.a);
+  };
+
+  const startTextEdit = async (page: number, x: number, y: number) => {
+    if (!pdf || draft) return;
+    const canvas = viewerRef.current?.querySelector<HTMLCanvasElement>(`[data-page="${page}"] .page-canvas canvas`);
+    const a = await findTextAt(await pdf.doc.getPage(page + 1), x, y, newId(), (sx, sy) => sampleColor(canvas, scale, sx, sy));
+    if (!a) return;
+    setDraft({ page, a });
+    setSelection(null);
+    setEditing({ page, id: a.id });
+  };
+
   const setTool = (t: Tool) => {
+    if (t === 'edittext' && !editHintShown.current) {
+      editHintShown.current = true;
+      say('Click any text to edit it. Enter applies, Esc cancels.');
+    }
     setToolState(t);
     setSelection(null);
     setEditing(null);
@@ -304,7 +348,7 @@ export default function App() {
 
   const setWidth = (w: number) => {
     if (selected && selection) {
-      if (selected.type === 'text') changeAnnotation(selection.page, { ...selected, size: w });
+      if (selected.type === 'text' || selected.type === 'textedit') changeAnnotation(selection.page, { ...selected, size: w });
       else if ('width' in selected) changeAnnotation(selection.page, { ...selected, width: w });
       else return;
       hist.endLive();
@@ -341,7 +385,7 @@ export default function App() {
         delete rest[i];
       }
       const flattened = Object.keys(sub).length;
-      const base = flattened ? await bakeAnnotations(present.bytes, sub) : present.bytes;
+      const base = flattened ? await bakeAnnotations(present.bytes, sub, say) : present.bytes;
       hist.commit({ bytes: await rotatePages(base, t, delta), annotations: rest });
       setSelection(null);
       if (flattened) say('Annotations on rotated pages were flattened into the page.');
@@ -396,7 +440,7 @@ export default function App() {
   };
 
   // Annotations are drawn into the file only when exporting; redactions are never exported as marks.
-  const flatten = (snap: Snapshot) => bakeAnnotations(snap.bytes, snap.annotations);
+  const flatten = (snap: Snapshot) => bakeAnnotations(snap.bytes, snap.annotations, say);
 
   const extract = () =>
     run('Extracting…', async () => {
@@ -498,7 +542,7 @@ export default function App() {
         bake[+k] = list.filter((a) => a.type !== 'redact');
       } else keep[+k] = list;
     }
-    const flat = await bakeAnnotations(snap.bytes, bake);
+    const flat = await bakeAnnotations(snap.bytes, bake, say);
     const images = await rasterizePages(flat, Object.keys(marks).map(Number), (ctx, index, f) => {
       ctx.fillStyle = '#000';
       for (const a of marks[index]) if (a.type === 'redact') ctx.fillRect(a.x * f, a.y * f, a.w * f, a.h * f);
@@ -772,7 +816,7 @@ export default function App() {
                   width={s.w}
                   height={s.h}
                   scale={scale}
-                  annotations={annotations[i] ?? []}
+                  annotations={draft?.page === i ? [...(annotations[i] ?? []), draft.a] : (annotations[i] ?? [])}
                   tool={tool}
                   style={drawStyle}
                   selectedId={selection?.page === i ? selection.id : null}
@@ -785,9 +829,13 @@ export default function App() {
                   onCreate={(a) => addAnnotation(i, a)}
                   onChange={(a) => changeAnnotation(i, a)}
                   onChangeEnd={hist.endLive}
-                  onEdit={(id) => setEditing(id ? { page: i, id } : null)}
+                  onEdit={(id) => {
+                    if (!id) finishDraft();
+                    setEditing(id ? { page: i, id } : null);
+                  }}
                   onDelete={(id) => deleteAnnotation(i, id)}
                   onToolDone={() => setToolState('cursor')}
+                  onTextClick={(x, y) => startTextEdit(i, x, y)}
                 />
               ))}
             </div>

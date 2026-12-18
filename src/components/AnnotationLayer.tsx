@@ -113,7 +113,8 @@ function Shape({ a }: { a: Annotation }) {
     case 'image':
       return <image href={a.dataUrl} x={a.x} y={a.y} width={a.w} height={a.h} preserveAspectRatio="none" />;
     case 'text':
-      return null; // rendered by TextBox
+    case 'textedit':
+      return null; // rendered by TextBox / TextEditBox
   }
 }
 
@@ -122,6 +123,8 @@ export default function AnnotationLayer(p: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const cursor = tool === 'cursor';
+  // In both of these modes the page underneath (text layer) stays clickable.
+  const passive = cursor || tool === 'edittext';
 
   const toPt = (e: { clientX: number; clientY: number }) => {
     const r = svgRef.current!.getBoundingClientRect();
@@ -140,7 +143,7 @@ export default function AnnotationLayer(p: Props) {
   };
 
   function startCreate(e: RPointerEvent) {
-    if (cursor || e.button !== 0) return;
+    if (passive || e.button !== 0) return;
     e.preventDefault();
     p.onSelect(null);
     const start = toPt(e);
@@ -233,20 +236,43 @@ export default function AnnotationLayer(p: Props) {
       width={width * scale}
       height={height * scale}
       viewBox={`0 0 ${width} ${height}`}
-      style={{ pointerEvents: cursor ? 'none' : 'auto', cursor: cursor ? 'default' : 'crosshair', touchAction: cursor ? 'auto' : 'none' }}
+      style={{ pointerEvents: passive ? 'none' : 'auto', cursor: passive ? 'default' : 'crosshair', touchAction: passive ? 'auto' : 'none' }}
       onPointerDown={startCreate}
     >
       {all.map((a) => {
         const isDraft = a.id === draft?.id;
-        const interactive = cursor && !isDraft;
+        const interactive = (cursor || (tool === 'edittext' && a.type === 'textedit')) && !isDraft;
         return (
           <g
             key={a.id}
             style={{ pointerEvents: interactive ? 'visiblePainted' : 'none', cursor: interactive ? 'move' : undefined }}
-            onPointerDown={interactive && editingId !== a.id ? (e) => startDrag(e, a, 'move') : undefined}
-            onDoubleClick={interactive && a.type === 'text' ? () => p.onEdit(a.id) : undefined}
+            onPointerDown={
+              interactive && editingId !== a.id
+                ? tool === 'edittext'
+                  ? (e) => {
+                      e.stopPropagation();
+                      p.onSelect(a.id);
+                      p.onEdit(a.id);
+                    }
+                  : (e) => startDrag(e, a, 'move')
+                : undefined
+            }
+            // Keep the freshly opened text input focused (mousedown would otherwise blur it).
+            onMouseDown={interactive && tool === 'edittext' ? (e) => e.preventDefault() : undefined}
+            onDoubleClick={interactive && (a.type === 'text' || a.type === 'textedit') ? () => p.onEdit(a.id) : undefined}
           >
-            {a.type === 'text' ? (
+            {a.type === 'textedit' ? (
+              <TextEditBox
+                a={a}
+                editing={editingId === a.id}
+                onChange={p.onChange}
+                onDone={(unchanged) => {
+                  p.onChangeEnd();
+                  p.onEdit(null);
+                  if (unchanged) p.onDelete(a.id);
+                }}
+              />
+            ) : a.type === 'text' ? (
               <TextBox a={a} editing={editingId === a.id} onChange={p.onChange} onDone={(empty) => {
                 p.onChangeEnd();
                 p.onEdit(null);
@@ -271,6 +297,7 @@ export default function AnnotationLayer(p: Props) {
             strokeDasharray="4 3"
             pointerEvents="none"
           />
+          {selected.type !== 'textedit' && (
           <rect
             x={sb.x + sb.w - 3}
             y={sb.y + sb.h - 3}
@@ -281,6 +308,7 @@ export default function AnnotationLayer(p: Props) {
             style={{ pointerEvents: 'all', cursor: 'nwse-resize' }}
             onPointerDown={(e) => startDrag(e, selected, 'resize')}
           />
+          )}
         </g>
       )}
     </svg>
@@ -317,6 +345,75 @@ function TextBox({
           <div style={css}>{a.text}</div>
         )}
       </foreignObject>
+    </>
+  );
+}
+
+const FAMILY = {
+  sans: 'Helvetica, Arial, sans-serif',
+  serif: '"Times New Roman", Times, serif',
+  mono: '"Courier New", Courier, monospace',
+};
+
+// Replacement for a run of existing text: a background-coloured cover over the
+// original, with the new text drawn on the original baseline.
+function TextEditBox({
+  a,
+  editing,
+  onChange,
+  onDone,
+}: {
+  a: Extract<Annotation, { type: 'textedit' }>;
+  editing: boolean;
+  onChange: (a: Annotation) => void;
+  onDone: (unchanged: boolean) => void;
+}) {
+  const font = {
+    fontFamily: FAMILY[a.family],
+    fontWeight: a.bold ? 700 : 400,
+    fontStyle: a.italic ? ('italic' as const) : ('normal' as const),
+  };
+  return (
+    <>
+      <rect x={a.x - 1} y={a.y - 1} width={a.w + 2} height={a.h + 2} fill={a.bg} />
+      {editing ? (
+        <foreignObject x={a.ox - 4} y={a.oy - a.size * 1.05} width={Math.max(a.w, 160) + 80} height={a.size * 1.5 + 4} overflow="visible">
+          <input
+            autoFocus
+            value={a.text}
+            spellCheck={false}
+            style={{
+              ...font,
+              width: '100%',
+              height: '100%',
+              boxSizing: 'border-box',
+              fontSize: a.size,
+              color: a.color,
+              background: a.bg,
+              border: '1.5px solid #8b7bff',
+              borderRadius: 2,
+              outline: 'none',
+              padding: '0 3px',
+            }}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => onChange({ ...a, text: e.target.value })}
+            onBlur={(e) => onDone(e.target.value === a.original)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.target as HTMLElement).blur();
+              else if (e.key === 'Escape') {
+                onChange({ ...a, text: a.original });
+                setTimeout(() => (e.target as HTMLElement).blur());
+              }
+              e.stopPropagation();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          />
+        </foreignObject>
+      ) : (
+        <text x={a.ox} y={a.oy} fontSize={a.size} fill={a.color} style={{ ...font, whiteSpace: 'pre' }}>
+          {a.text}
+        </text>
+      )}
     </>
   );
 }

@@ -120,3 +120,7 @@ button.primary.big { padding: 12px 22px; font-size: 15px; display: inline-flex; 
 .update-banner button:not(.primary) { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
 button.link { background: none; border: none; color: var(--accent); display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; }
 button.link:hover { text-decoration: underline; }
+
+/* ---- edit existing text ---- */
+.page.edit-text .textLayer span { cursor: text; }
+.page.edit-text .textLayer span:hover { background: rgba(139, 123, 255, 0.28); outline: 1px solid #8b7bff; border-radius: 2px; }

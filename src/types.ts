@@ -8,6 +8,7 @@ export type Tool =
   | 'arrow'
   | 'text'
   | 'note'
+  | 'edittext'
   | 'redact';
 
 // All annotation coordinates are in "view space": PDF points at scale 1,
@@ -49,7 +50,28 @@ export type Annotation =
       bg: string | null;
     }
   | { id: string; type: 'image'; x: number; y: number; w: number; h: number; dataUrl: string }
-  | { id: string; type: 'redact'; x: number; y: number; w: number; h: number };
+  | { id: string; type: 'redact'; x: number; y: number; w: number; h: number }
+  // Replaces a run of existing page text. (x, y, w, h) is the original text's
+  // box; (ox, oy) its baseline origin. `text` is the new content.
+  | {
+      id: string;
+      type: 'textedit';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      ox: number;
+      oy: number;
+      size: number;
+      color: string;
+      family: 'sans' | 'serif' | 'mono';
+      bold: boolean;
+      italic: boolean;
+      original: string;
+      nth: number; // which occurrence of `original` on the page (for identical strings)
+      text: string;
+      bg: string; // page colour behind the text, used to cover it if it can't be removed
+    };
 
 export type AnnotationMap = Record<number, Annotation[]>;
 

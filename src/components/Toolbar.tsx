@@ -34,6 +34,7 @@ import {
   ChevronUp,
   ChevronDown,
   Maximize2,
+  TextCursorInput,
   DownloadCloud,
 } from 'lucide-react';
 import type { Annotation, DrawStyle, Tool } from '../types';
@@ -141,9 +142,9 @@ export default function Toolbar(p: ToolbarProps) {
   const sel = p.selected;
   const showProps = sel ? selectedColor(sel) !== null : ['highlight', 'draw', 'rect', 'ellipse', 'line', 'arrow', 'text', 'note'].includes(p.tool);
   const color = sel ? (selectedColor(sel) ?? p.toolColor) : p.toolColor;
-  const isText = sel ? sel.type === 'text' : p.tool === 'text' || p.tool === 'note';
+  const isText = sel ? sel.type === 'text' || sel.type === 'textedit' : p.tool === 'text' || p.tool === 'note';
   const isHighlight = sel ? sel.type === 'highlight' : p.tool === 'highlight';
-  const size = sel ? (sel.type === 'text' ? sel.size : 'width' in sel ? sel.width : p.style.width) : isText ? p.style.fontSize : p.style.width;
+  const size = sel ? (sel.type === 'text' || sel.type === 'textedit' ? sel.size : 'width' in sel ? sel.width : p.style.width) : isText ? p.style.fontSize : p.style.width;
 
   return (
     <header className="toolbar">
@@ -198,6 +199,7 @@ export default function Toolbar(p: ToolbarProps) {
         {TOOLS.map((t) => (
           <Btn key={t.tool} icon={t.icon} title={t.title} disabled={d} active={p.tool === t.tool} onClick={() => p.setTool(t.tool)} />
         ))}
+        <Btn icon={<TextCursorInput size={17} />} label="Edit text" title="Click existing text to edit or rewrite it" disabled={d} active={p.tool === 'edittext'} onClick={() => p.setTool('edittext')} />
         <Btn icon={<ScanLine size={17} />} label="Highlight text" title="Highlight the selected text" disabled={d} onClick={a.highlightSelection} />
         <Sep />
         <Btn icon={<ImageIcon size={17} />} label="Image" title="Insert an image" disabled={d} onClick={a.addImage} />

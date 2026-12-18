@@ -14,6 +14,7 @@ import {
   rgb,
 } from 'pdf-lib';
 import type { Annotation, AnnotationMap } from '../types';
+import { removeOriginals, type TextEditAnnotation } from './textEdit';
 
 const load = (bytes: Uint8Array) => PDFDocument.load(bytes, { updateMetadata: false });
 
@@ -99,16 +100,65 @@ function drawViewText(
 
 // -------------------------------------------------------------- annotations
 
-export async function bakeAnnotations(bytes: Uint8Array, annotations: AnnotationMap) {
+const FONT_NAMES = {
+  sans: [StandardFonts.Helvetica, StandardFonts.HelveticaBold, StandardFonts.HelveticaOblique, StandardFonts.HelveticaBoldOblique],
+  serif: [StandardFonts.TimesRoman, StandardFonts.TimesRomanBold, StandardFonts.TimesRomanItalic, StandardFonts.TimesRomanBoldItalic],
+  mono: [StandardFonts.Courier, StandardFonts.CourierBold, StandardFonts.CourierOblique, StandardFonts.CourierBoldOblique],
+};
+
+export async function bakeAnnotations(
+  bytes: Uint8Array,
+  annotations: AnnotationMap,
+  onWarn: (message: string) => void = () => {},
+) {
   const doc = await load(bytes);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const pages = doc.getPages();
+
+  const fonts = new Map<string, PDFFont>();
+  const fontFor = async (e: TextEditAnnotation) => {
+    const name = FONT_NAMES[e.family][(e.bold ? 1 : 0) + (e.italic ? 2 : 0)];
+    if (!fonts.has(name)) fonts.set(name, await doc.embedFont(name));
+    return fonts.get(name)!;
+  };
+
+  // Strip the original text of edited runs from the page content first.
+  const edits = new Map<number, TextEditAnnotation[]>();
+  for (const [key, list] of Object.entries(annotations)) {
+    const t = list.filter((a): a is TextEditAnnotation => a.type === 'textedit');
+    if (t.length) edits.set(Number(key), t);
+  }
+  const removed = edits.size ? await removeOriginals(doc, bytes, edits) : new Set<string>();
+  const covered = [...edits.values()].flat().filter((e) => !removed.has(e.id)).length;
+  if (covered) {
+    onWarn(
+      `${covered} edited text run(s) could not be removed from the page and were covered with a background-coloured box instead; the original text is still in the file underneath.`,
+    );
+  }
 
   for (const [key, list] of Object.entries(annotations)) {
     const page = pages[Number(key)];
     if (!page) continue;
     const g = pageGeom(page);
-    for (const a of list) await drawAnnotation(doc, page, g, font, a);
+    for (const a of list) {
+      if (a.type === 'textedit') {
+        if (!removed.has(a.id)) {
+          const p1 = g.toUser(a.x - 1, a.y - 1);
+          const p2 = g.toUser(a.x + a.w + 1, a.y + a.h + 1);
+          page.drawRectangle({
+            x: Math.min(p1.x, p2.x),
+            y: Math.min(p1.y, p2.y),
+            width: Math.abs(p2.x - p1.x),
+            height: Math.abs(p2.y - p1.y),
+            color: hexToRgb(a.bg),
+          });
+        }
+        if (a.text.trim()) {
+          const f = await fontFor(a);
+          drawViewText(page, g, f, sanitize(f, a.text), a.ox, a.oy, a.size, hexToRgb(a.color));
+        }
+      } else await drawAnnotation(doc, page, g, font, a);
+    }
   }
   return doc.save();
 }
@@ -211,7 +261,8 @@ async function drawAnnotation(
       break;
     }
     case 'redact':
-      break; // handled by applyRedactions
+    case 'textedit':
+      break; // handled elsewhere (applyRedactions / bakeAnnotations)
   }
 }
 

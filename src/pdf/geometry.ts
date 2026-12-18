@@ -33,6 +33,8 @@ export function withBounds(a: Annotation, r: Rect): Annotation {
       return { ...a, x1: mx(a.x1), y1: my(a.y1), x2: mx(a.x2), y2: my(a.y2) };
     case 'draw':
       return { ...a, points: a.points.map(([x, y]) => [mx(x), my(y)] as [number, number]) };
+    case 'textedit':
+      return { ...a, x: r.x, y: r.y, w: r.w, h: r.h, ox: a.ox + (r.x - a.x), oy: a.oy + (r.y - a.y) };
     default:
       return { ...a, x: r.x, y: r.y, w: r.w, h: r.h };
   }
