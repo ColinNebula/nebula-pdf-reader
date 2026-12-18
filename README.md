@@ -235,15 +235,23 @@ Annotations are kept in "view space" (PDF points, origin top-left of the page as
 
 ## Deployment
 
-The app is a static site and can be hosted anywhere. For GitHub Pages:
+The app is a static site and can be hosted anywhere.
+
+### GitHub Pages (automatic)
+
+`.github/workflows/deploy.yml` type-checks, builds and publishes the site to GitHub Pages on every push to `main` (and on demand from the **Actions** tab).
+
+One-time setup: in the repository's **Settings → Pages**, set **Source** to **GitHub Actions**. After that, each push to `main` redeploys at `https://<user>.github.io/nebula-pdf-reader/`.
+
+### Manual alternative
 
 ```bash
 npm run deploy
 ```
 
-This builds with the `/nebula-pdf-reader/` base path and publishes `dist/` to the `gh-pages` branch. In the repository's **Settings → Pages**, set the source to *Deploy from a branch* → `gh-pages` → `/ (root)`.
+This builds and pushes `dist/` to a `gh-pages` branch. Use it only if you point Pages at *Deploy from a branch → `gh-pages`* instead of GitHub Actions; the two approaches shouldn't be mixed.
 
-To host under a different path, change `PROD_BASE` in `vite.config.ts`.
+To host under a different path, change `PROD_BASE` in `vite.config.ts` (the build, manifest and service worker all follow it).
 
 ## Roadmap
 
@@ -269,7 +277,7 @@ Nebula PDF is free, open and built in my spare time. If it saves you a trip to a
 | --- | --- |
 | **GitHub** | [github.com/ColinNebula](https://github.com/ColinNebula) — star the repo, follow, or sponsor |
 | **PayPal** | [https://paypal.me/ColinNebula](https://paypal.me/ColinNebula) 
-| **Ko-fi** | [ko-fi.com/ColinNebula](https://ko-fi.com/colinnebula) 
+| **Ko-fi**  | [ko-fi.com/ColinNebula](https://ko-fi.com/colinnebula) 
 
 Starring the repository and sharing the app helps just as much. Thank you!
 

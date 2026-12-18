@@ -5,11 +5,12 @@ import { VitePWA } from 'vite-plugin-pwa';
 // Served from https://<user>.github.io/nebula-pdf-reader/ in production (see `npm run deploy`).
 const PROD_BASE = '/nebula-pdf-reader/';
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, isPreview }) => {
   // `ELECTRON=1` builds the desktop bundle: served from the custom app:// protocol
   // at the root, with no service worker (the app is already local).
   const desktop = !!process.env.ELECTRON;
-  const base = command === 'build' && !desktop ? PROD_BASE : '/';
+  // `vite preview` runs with command 'serve', so check isPreview to match the built paths.
+  const base = (command === 'build' || isPreview) && !desktop ? PROD_BASE : '/';
   return {
   base,
   plugins: [
