@@ -1,0 +1,250 @@
+<div align="center">
+
+<img src="public/nebula-pdf.png" alt="Nebula PDF logo" height="120" />
+
+# Nebula PDF
+
+**Read, annotate, reorganize, sign and redact PDFs — privately, in your browser.**
+
+An installable, offline-capable Progressive Web App. No uploads, no accounts, no server: your documents never leave your device.
+
+[Live app](https://colinnebula.github.io/nebula-pdf-reader/) · [Report a bug](https://github.com/ColinNebula/nebula-pdf-reader/issues) · [Support the project](#-support-the-project)
+
+</div>
+
+---
+
+## Contents
+
+- [Features](#features)
+- [Getting started](#getting-started)
+- [Using the app](#using-the-app)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Install as an app (PWA)](#install-as-an-app-pwa)
+- [Privacy](#privacy)
+- [Limitations](#limitations)
+- [Tech stack](#tech-stack)
+- [Project structure](#project-structure)
+- [Deployment](#deployment)
+- [Roadmap](#roadmap)
+- [Support the project](#-support-the-project)
+- [Author](#author)
+- [License](#license)
+
+## Features
+
+### Reading
+- Continuous-scroll viewer with lazy page rendering, so large documents stay responsive
+- Zoom from 25% to 400% with buttons, `Ctrl` + `+`/`-`, or `Ctrl` + mouse wheel, plus **fit to width**
+- Crisp rendering on high-DPI screens
+- Selectable and copyable text via a real text layer
+- **Search** across the whole document, with the matching pages listed, next/previous navigation and highlighted hits
+- Page thumbnail sidebar with live "current page" tracking
+- Open files with the file picker, by drag and drop, or through the OS ("Open with") once installed
+
+### Page management
+Everything works on a single page or a multi-page selection (click, `Ctrl`-click, `Shift`-click in the thumbnail sidebar).
+
+| Action | Details |
+| --- | --- |
+| **Reorder** | Drag thumbnails, or use the move up/down buttons |
+| **Rotate** | 90° left or right |
+| **Delete** | Remove selected pages (a PDF must keep at least one) |
+| **Duplicate** | Copy pages in place |
+| **Insert blank page** | Matches the size of the neighbouring page |
+| **Merge** | Append the pages of another PDF |
+| **Extract / split** | Save the selected pages as a new PDF |
+
+### Annotation
+- **Highlight**: drag a rectangle, or select text and press **Highlight text**
+- **Freehand drawing**
+- **Shapes**: rectangle, ellipse, line, arrow
+- **Text boxes** with adjustable size and colour, with wrapping
+- **Sticky notes**: text on a yellow background
+- **Images**: insert PNG, JPEG, or other formats (converted automatically)
+- **Signatures**: draw one on a pad, and it is cropped and placed as a movable image
+- Select, move and resize any annotation; change its colour, stroke width or font size; delete with `Del`
+- Annotations stay editable until you save; they are drawn into the exported PDF at that point
+
+### Forms
+- Detects fillable AcroForm fields (text, checkbox, dropdown, radio group, list)
+- Edit them in the **Forms** sidebar tab and apply the changes to the document
+
+### Redaction
+- Mark areas for redaction, review them, then **Apply**
+- Redaction is **permanent**: affected pages are rasterized with the marked areas blacked out, then the file is rebuilt from scratch so the original text and graphics do not linger as hidden objects
+- Unapplied marks are never exported silently — saving asks whether to apply them first
+
+### Stamping
+- **Watermark**: custom text, size, angle, colour and opacity, applied to every page
+- **Page numbers**: custom format (`Page {n} of {total}`), start number, size, colour, and position (top/bottom, left/centre/right)
+
+### Productivity
+- Unlimited **undo / redo** across both annotation and page-level changes (continuous edits like dragging or typing count as one step)
+- Busy indicator and clear error messages
+- Warning before closing the tab with unsaved edits
+
+### Progressive Web App
+- Installable on desktop and mobile
+- Works fully **offline** after the first visit (the app shell and PDF engine are precached)
+- Registers as a PDF handler on supporting browsers
+- Update prompt that never reloads the page underneath unsaved work
+
+## Getting started
+
+### Requirements
+- [Node.js](https://nodejs.org/) 20.19 or newer (Vite 8 requirement)
+- npm
+
+### Run locally
+
+```bash
+git clone https://github.com/ColinNebula/nebula-pdf-reader.git
+cd nebula-pdf-reader
+npm install
+npm run dev
+```
+
+Open the URL Vite prints (usually http://localhost:5173).
+
+### Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Start the development server |
+| `npm run build` | Type-check, then produce a production build in `dist/` |
+| `npm run preview` | Serve the production build locally (needed to test the service worker) |
+| `npm run deploy` | Build and publish `dist/` to the `gh-pages` branch |
+
+## Using the app
+
+1. **Open** a PDF (button, `Ctrl+O`, or drop a file onto the window).
+2. **Navigate** with the thumbnails or by scrolling; search with `Ctrl+F`.
+3. **Annotate** by choosing a tool in the second toolbar row, then dragging on the page. Press `Esc` to go back to the select tool.
+4. **Reorganize** pages from the thumbnail sidebar or the page buttons in the top toolbar.
+5. **Redact** with the *Redact* tool, then press *Apply* to make it permanent.
+6. **Save** (`Ctrl+S`) to download `yourfile-edited.pdf`. Your original file is never modified.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl` + `O` | Open a PDF |
+| `Ctrl` + `S` | Save / download |
+| `Ctrl` + `F` | Search |
+| `Ctrl` + `Z` | Undo |
+| `Ctrl` + `Y` or `Ctrl` + `Shift` + `Z` | Redo |
+| `Ctrl` + `+` / `Ctrl` + `-` | Zoom in / out |
+| `Ctrl` + mouse wheel | Zoom |
+| `Del` / `Backspace` | Delete the selected annotation |
+| `Esc` | Return to the select tool |
+| `Enter` / `Shift` + `Enter` (in search) | Next / previous match |
+
+On macOS, use `Cmd` in place of `Ctrl`.
+
+## Install as an app (PWA)
+
+- **Chrome / Edge (desktop):** click the install icon in the address bar, or the **Install** button in the app.
+- **Android:** browser menu → *Install app* / *Add to Home screen*.
+- **iOS / iPadOS (Safari):** Share → *Add to Home Screen*.
+
+Once installed, Nebula PDF runs in its own window and works offline.
+
+## Privacy
+
+Nebula PDF processes everything locally in your browser. Files are read into memory in your browser tab and exported by a normal download. There are no analytics, no accounts and no network requests carrying your documents. The service worker only caches the app's own static files.
+
+## Limitations
+
+This is an early version; being upfront about what it does not do:
+
+- **Existing text can't be edited.** You can add text, images and annotations, but not rewrite the text already inside a PDF.
+- **Encrypted / password-protected PDFs are not supported** and are rejected on open.
+- **Added text uses the standard Helvetica font**, so characters outside Latin-1 (for example CJK or emoji) are replaced with `?`.
+- **Rotating a page flattens** any annotations on it, because they are stored in the page's current orientation.
+- **Duplicated pages don't copy** annotations placed on the original.
+- **Redaction rasterizes the affected pages**: they stop having selectable text. Rebuilding the file also drops features such as bookmarks and form fields. Document metadata (title, author) is not scrubbed.
+- **Search** reports which pages match; in-page highlighting is approximate (it marks the text fragments containing the query).
+- Merge always appends to the end of the document.
+
+## Tech stack
+
+- [React](https://react.dev/) 19 + [TypeScript](https://www.typescriptlang.org/)
+- [Vite](https://vite.dev/) with [vite-plugin-pwa](https://vite-pwa-org.netlify.app/) (Workbox)
+- [pdf.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist`) for rendering, text layer and search
+- [pdf-lib](https://pdf-lib.js.org/) for editing and exporting
+- [lucide-react](https://lucide.dev/) for icons
+
+## Project structure
+
+```
+src/
+├── App.tsx                  # App state, page operations, redaction, saving, shortcuts
+├── pwa.ts                   # Service-worker registration, install prompt, file launch handler
+├── types.ts                 # Annotation and tool types
+├── useVisible.ts            # Lazy-render hook (IntersectionObserver)
+├── state/
+│   └── useHistory.ts        # Undo/redo with "live" edits collapsed into one step
+├── pdf/
+│   ├── pdfjs.ts             # pdf.js setup, page sizes, page rasterizing
+│   ├── edit.ts              # pdf-lib operations: pages, annotations, stamps, forms, redaction
+│   └── geometry.ts          # Annotation bounds and transforms
+└── components/
+    ├── Toolbar.tsx
+    ├── PageView.tsx         # Canvas + text layer + annotation overlay per page
+    ├── AnnotationLayer.tsx  # SVG overlay: drawing, selecting, moving, resizing
+    ├── Thumbnail.tsx
+    ├── FormsPanel.tsx
+    └── Dialogs.tsx          # Watermark / page numbers and signature dialogs
+```
+
+Annotations are kept in "view space" (PDF points, origin top-left of the page as displayed) and converted to PDF coordinates, including page rotation, only when exporting.
+
+## Deployment
+
+The app is a static site and can be hosted anywhere. For GitHub Pages:
+
+```bash
+npm run deploy
+```
+
+This builds with the `/nebula-pdf-reader/` base path and publishes `dist/` to the `gh-pages` branch. In the repository's **Settings → Pages**, set the source to *Deploy from a branch* → `gh-pages` → `/ (root)`.
+
+To host under a different path, change `PROD_BASE` in `vite.config.ts`.
+
+## Roadmap
+
+Ideas for future versions:
+
+- Editing existing text and images
+- Support for password-protected PDFs
+- Embedded Unicode fonts for added text
+- Annotation copy on page duplicate, and rotation without flattening
+- Choosing where merged pages are inserted
+- Bookmarks / outline navigation
+- Per-page watermark and page-number ranges
+- Automated tests
+
+Suggestions and pull requests are welcome.
+
+## 💜 Support the project
+
+Nebula PDF is free, open and built in my spare time. If it saves you a trip to a paid PDF tool, consider supporting its development:
+
+| Platform | Link |
+| --- | --- |
+| **GitHub** | [github.com/ColinNebula](https://github.com/ColinNebula) — star the repo, follow, or sponsor |
+| **PayPal** | <!-- TODO: add PayPal link --> |
+| **Ko-fi** | <!-- TODO: add Ko-fi link --> |
+
+Starring the repository and sharing the app helps just as much. Thank you!
+
+## Author
+
+**Colin Nebula** — Developer
+
+- GitHub: [@ColinNebula](https://github.com/ColinNebula)
+
+## License
+
+Released under the [GNU General Public License v2.0](LICENSE).
