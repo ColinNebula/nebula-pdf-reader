@@ -2,7 +2,13 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
+// Served from https://<user>.github.io/nebula-pdf-reader/ in production (see `npm run deploy`).
+const PROD_BASE = '/nebula-pdf-reader/';
+
+export default defineConfig(({ command }) => {
+  const base = command === 'build' ? PROD_BASE : '/';
+  return {
+  base,
   plugins: [
     react(),
     VitePWA({
@@ -16,8 +22,8 @@ export default defineConfig({
         theme_color: '#0e0c1f',
         background_color: '#0e0c1f',
         display: 'standalone',
-        start_url: '/',
-        scope: '/',
+        start_url: base,
+        scope: base,
         categories: ['productivity', 'utilities'],
         icons: [
           { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
@@ -27,7 +33,7 @@ export default defineConfig({
         ],
         // Lets the installed app appear in "Open with" for PDFs (Chromium).
         file_handlers: [
-          { action: '/', accept: { 'application/pdf': ['.pdf'] } },
+          { action: base, accept: { 'application/pdf': ['.pdf'] } },
         ],
         launch_handler: { client_mode: 'focus-existing' },
       } as never,
@@ -41,4 +47,5 @@ export default defineConfig({
     }),
   ],
   build: { target: 'esnext' },
+};
 });

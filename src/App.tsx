@@ -791,7 +791,7 @@ export default function App() {
             <div className="empty"><Loader2 className="spin" size={28} /></div>
           ) : (
             <div className="empty">
-              <img className="empty-logo" src="/nebula-pdf.png" alt="" />
+              <img className="empty-logo" src={`${import.meta.env.BASE_URL}nebula-pdf.png`} alt="" />
               <h1>Nebula PDF</h1>
               <p>Read, annotate, reorganize, sign and redact PDFs — entirely in your browser.</p>
               <button className="primary big" onClick={() => openInput.current?.click()}>

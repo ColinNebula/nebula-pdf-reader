@@ -149,7 +149,7 @@ export default function Toolbar(p: ToolbarProps) {
     <header className="toolbar">
       <div className="row">
         <div className="brand">
-          <img className="logo" src="/nebula-pdf.png" alt="" />
+          <img className="logo" src={`${import.meta.env.BASE_URL}nebula-pdf.png`} alt="" />
           Nebula PDF
         </div>
         <Btn icon={<FolderOpen size={17} />} label="Open" title="Open a PDF (Ctrl+O)" onClick={a.open} />
