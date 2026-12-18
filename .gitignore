@@ -1,4 +1,46 @@
-node_modules
-dist
-dist-app
-release
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-app/
+release/
+*.tsbuildinfo
+
+# Installers, packages and archives (publish these as GitHub Releases instead)
+*.exe
+*.msi
+*.dmg
+*.pkg
+*.AppImage
+*.deb
+*.rpm
+*.snap
+*.blockmap
+*.asar
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+
+# Caches
+.cache/
+.vite/
+.eslintcache
+
+# Logs and debug output
+*.log
+npm-debug.log*
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+*.swp
