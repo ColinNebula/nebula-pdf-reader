@@ -1,0 +1,853 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileText, FormInput, LayoutGrid, Loader2, Upload, DownloadCloud } from 'lucide-react';
+import Toolbar from './components/Toolbar';
+import PageView from './components/PageView';
+import Thumbnail from './components/Thumbnail';
+import FormsPanel from './components/FormsPanel';
+import { SignatureDialog, StampDialog, type StampResult } from './components/Dialogs';
+import { useHistory, type Snapshot } from './state/useHistory';
+import { openPdfjs, rasterizePages, readPageSizes, type PDFDocumentProxy, type PageSize } from './pdf/pdfjs';
+import {
+  addPageNumbers,
+  addWatermark,
+  bakeAnnotations,
+  deletePages,
+  duplicatePages,
+  extractPages,
+  fillFormFields,
+  insertBlankPage,
+  mergePdf,
+  movePages,
+  pageCount,
+  replacePagesWithImages,
+  rotatePages,
+  type FormValues,
+  type PageOp,
+} from './pdf/edit';
+import { newId } from './pdf/geometry';
+import { useLaunchFiles, usePwa } from './pwa';
+import type { Annotation, AnnotationMap, Selection, Tool } from './types';
+
+interface LoadedPdf {
+  doc: PDFDocumentProxy;
+  sizes: PageSize[];
+}
+
+const DEFAULT_COLORS: Record<string, string> = {
+  highlight: '#ffe600',
+  draw: '#e03131',
+  rect: '#e03131',
+  ellipse: '#e03131',
+  line: '#e03131',
+  arrow: '#e03131',
+  text: '#111111',
+  note: '#111111',
+};
+
+const MIN_SCALE = 0.25;
+const MAX_SCALE = 4;
+const clampScale = (s: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, s));
+
+function download(bytes: Uint8Array, name: string) {
+  const url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type: 'application/pdf' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+const readFile = async (f: File) => new Uint8Array(await f.arrayBuffer());
+
+function loadImage(url: string) {
+  return new Promise<HTMLImageElement>((res, rej) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error('Could not read that image.'));
+    img.src = url;
+  });
+}
+
+const fileToDataUrl = (f: File) =>
+  new Promise<string>((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result as string);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(f);
+  });
+
+export default function App() {
+  const hist = useHistory();
+  const present = hist.present;
+  const [fileName, setFileName] = useState('document.pdf');
+  const [pdf, setPdf] = useState<LoadedPdf | null>(null);
+  const [scale, setScale] = useState(1.25);
+  const [current, setCurrent] = useState(0);
+  const [pageSel, setPageSel] = useState<Set<number>>(new Set());
+  const [tool, setToolState] = useState<Tool>('cursor');
+  const [toolColors, setToolColors] = useState(DEFAULT_COLORS);
+  const [strokeWidth, setStrokeWidth] = useState(3);
+  const [fontSize, setFontSize] = useState(14);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [editing, setEditing] = useState<Selection | null>(null);
+  const [sideTab, setSideTab] = useState<'pages' | 'forms'>('pages');
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<number[]>([]);
+  const [hitIndex, setHitIndex] = useState(0);
+  const [dialog, setDialog] = useState<'stamp' | 'signature' | null>(null);
+  const [busy, setBusy] = useState('');
+  const [toast, setToast] = useState('');
+  const [dropTarget, setDropTarget] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const openInput = useRef<HTMLInputElement>(null);
+  const mergeInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const dragPages = useRef<number[]>([]);
+  const fitNext = useRef(true);
+  const toastTimer = useRef<number>(undefined);
+
+  const bytes = present?.bytes ?? null;
+  const annotations = present?.annotations ?? {};
+  const pageTotal = pdf?.sizes.length ?? 0;
+
+  const say = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 4500);
+  }, []);
+
+  // Runs an async action behind a busy overlay and reports failures.
+  const run = useCallback(
+    async (label: string, fn: () => Promise<void>) => {
+      setBusy(label);
+      try {
+        await fn();
+      } catch (e) {
+        console.error(e);
+        say(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy('');
+      }
+    },
+    [say],
+  );
+
+  // ------------------------------------------------------- pdf.js document
+
+  const docRef = useRef<PDFDocumentProxy | null>(null);
+
+  useEffect(() => {
+    if (!bytes) return;
+    let cancelled = false;
+    openPdfjs(bytes)
+      .promise.then(async (doc) => {
+        const sizes = await readPageSizes(doc);
+        if (cancelled) return void doc.loadingTask.destroy();
+        // Keep the previous document alive until pages have switched over to the new one.
+        const old = docRef.current;
+        docRef.current = doc;
+        setPdf({ doc, sizes });
+        setTimeout(() => old?.loadingTask.destroy(), 1000);
+      })
+      .catch((e) => !cancelled && say(`Could not display this PDF: ${e.message ?? e}`));
+    return () => {
+      cancelled = true;
+    };
+  }, [bytes, say]);
+
+  const fitWidth = useCallback(() => {
+    const v = viewerRef.current;
+    if (!v || !pdf) return;
+    setScale(clampScale((v.clientWidth - 64) / pdf.sizes[0].w));
+  }, [pdf]);
+
+  useEffect(() => {
+    if (pdf && fitNext.current) {
+      fitNext.current = false;
+      fitWidth();
+    }
+    if (pdf) setCurrent((c) => Math.min(c, pdf.sizes.length - 1));
+  }, [pdf, fitWidth]);
+
+  // ------------------------------------------------------------ navigation
+
+  const goTo = useCallback((i: number) => {
+    const el = viewerRef.current?.querySelector<HTMLElement>(`[data-page="${i}"]`);
+    if (el && viewerRef.current) viewerRef.current.scrollTo({ top: el.offsetTop - 16, behavior: 'smooth' });
+    setCurrent(i);
+  }, []);
+
+  const onScroll = useCallback(() => {
+    const v = viewerRef.current;
+    if (!v) return;
+    const mid = v.scrollTop + v.clientHeight / 2;
+    let best = 0;
+    v.querySelectorAll<HTMLElement>('[data-page]').forEach((el, i) => {
+      if (el.offsetTop <= mid) best = i;
+    });
+    setCurrent(best);
+  }, []);
+
+  useEffect(() => {
+    const v = viewerRef.current;
+    if (!v) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setScale((s) => clampScale(s * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    };
+    v.addEventListener('wheel', wheel, { passive: false });
+    return () => v.removeEventListener('wheel', wheel);
+  }, [pdf]);
+
+  // ---------------------------------------------------------------- search
+
+  useEffect(() => {
+    if (!pdf || !query.trim()) {
+      setHits([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const q = query.trim().toLowerCase();
+      const found: number[] = [];
+      for (let i = 0; i < pdf.sizes.length && !cancelled; i++) {
+        const tc = await (await pdf.doc.getPage(i + 1)).getTextContent();
+        const text = tc.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? ' ' : '') : '')).join('');
+        if (text.toLowerCase().includes(q)) found.push(i);
+      }
+      if (cancelled) return;
+      setHits(found);
+      setHitIndex(0);
+      if (found.length) goTo(found[0]);
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, pdf, goTo]);
+
+  const stepHit = (d: number) => {
+    if (!hits.length) return;
+    const next = (hitIndex + d + hits.length) % hits.length;
+    setHitIndex(next);
+    goTo(hits[next]);
+  };
+
+  // ------------------------------------------------------- opening a file
+
+  const openBytes = useCallback(
+    (data: Uint8Array, name: string) =>
+      run('Opening…', async () => {
+        await pageCount(data); // validates with pdf-lib (rejects encrypted/corrupt files)
+        fitNext.current = true;
+        setPdf(null);
+        setCurrent(0);
+        setPageSel(new Set());
+        setSelection(null);
+        setEditing(null);
+        setQuery('');
+        setToolState('cursor');
+        setFileName(name);
+        hist.reset({ bytes: data, annotations: {} });
+      }),
+    [run, hist.reset],
+  );
+
+  const openFile = async (f: File | undefined) => {
+    if (!f) return;
+    if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') return say('Please choose a PDF file.');
+    openBytes(await readFile(f), f.name);
+  };
+
+  // -------------------------------------------------- annotation mutations
+
+  const commitAnnotations = (fn: (m: AnnotationMap) => AnnotationMap) => {
+    if (present) hist.commit({ bytes: present.bytes, annotations: fn(present.annotations) });
+  };
+
+  const addAnnotation = (page: number, a: Annotation) => {
+    commitAnnotations((m) => ({ ...m, [page]: [...(m[page] ?? []), a] }));
+    setSelection({ page, id: a.id });
+  };
+
+  const changeAnnotation = (page: number, a: Annotation) =>
+    hist.setLive((m) => ({ ...m, [page]: (m[page] ?? []).map((x) => (x.id === a.id ? a : x)) }));
+
+  const deleteAnnotation = (page: number, id: string) => {
+    commitAnnotations((m) => ({ ...m, [page]: (m[page] ?? []).filter((x) => x.id !== id) }));
+    setSelection(null);
+    setEditing(null);
+  };
+
+  const selected = useMemo(
+    () => (selection ? (annotations[selection.page] ?? []).find((a) => a.id === selection.id) ?? null : null),
+    [selection, annotations],
+  );
+
+  const setTool = (t: Tool) => {
+    setToolState(t);
+    setSelection(null);
+    setEditing(null);
+  };
+
+  const setColor = (c: string) => {
+    if (selected && selection) {
+      if (selected.type === 'image' || selected.type === 'redact') return;
+      changeAnnotation(selection.page, { ...selected, color: c });
+      hist.endLive();
+    } else if (tool in DEFAULT_COLORS) setToolColors((p) => ({ ...p, [tool]: c }));
+  };
+
+  const setWidth = (w: number) => {
+    if (selected && selection) {
+      if (selected.type === 'text') changeAnnotation(selection.page, { ...selected, size: w });
+      else if ('width' in selected) changeAnnotation(selection.page, { ...selected, width: w });
+      else return;
+      hist.endLive();
+    } else if (tool === 'text' || tool === 'note') setFontSize(w);
+    else setStrokeWidth(w);
+  };
+
+  const drawStyle = { color: toolColors[tool] ?? '#e03131', width: strokeWidth, fontSize };
+
+  // ------------------------------------------------------------- page ops
+
+  const targets = () => (pageSel.size ? [...pageSel].sort((a, b) => a - b) : [current]);
+
+  // Applies a structural page operation and carries annotations to the new page indices.
+  const commitStructural = (res: PageOp) => {
+    const next: AnnotationMap = {};
+    res.map.forEach((old, i) => {
+      if (old !== null && annotations[old]?.length) next[i] = annotations[old];
+    });
+    hist.commit({ bytes: res.bytes, annotations: next });
+    setSelection(null);
+    return res.map;
+  };
+
+  const rotate = (delta: number) =>
+    run('Rotating…', async () => {
+      if (!present) return;
+      const t = targets();
+      // Annotations are stored in view space, so flatten them on pages whose orientation changes.
+      const sub: AnnotationMap = {};
+      const rest: AnnotationMap = { ...annotations };
+      for (const i of t) {
+        if (annotations[i]?.length) sub[i] = annotations[i];
+        delete rest[i];
+      }
+      const flattened = Object.keys(sub).length;
+      const base = flattened ? await bakeAnnotations(present.bytes, sub) : present.bytes;
+      hist.commit({ bytes: await rotatePages(base, t, delta), annotations: rest });
+      setSelection(null);
+      if (flattened) say('Annotations on rotated pages were flattened into the page.');
+    });
+
+  const removePages = () =>
+    run('Deleting…', async () => {
+      if (!present) return;
+      const t = targets();
+      commitStructural(await deletePages(present.bytes, t));
+      setPageSel(new Set());
+    });
+
+  const duplicate = () =>
+    run('Duplicating…', async () => {
+      if (!present) return;
+      commitStructural(await duplicatePages(present.bytes, targets()));
+      setPageSel(new Set());
+    });
+
+  const addBlank = () =>
+    run('Inserting…', async () => {
+      if (!present) return;
+      const after = Math.max(...targets());
+      commitStructural(await insertBlankPage(present.bytes, after));
+      setPageSel(new Set([after + 1]));
+      setTimeout(() => goTo(after + 1), 50);
+    });
+
+  const move = (to: number, indices: number[]) =>
+    run('Moving…', async () => {
+      if (!present) return;
+      const map = commitStructural(await movePages(present.bytes, indices, to));
+      const moved = new Set(indices.map((old) => map.indexOf(old)));
+      setPageSel(moved);
+    });
+
+  const moveBy = (d: number) => {
+    const t = targets();
+    move(d < 0 ? t[0] - 1 : t[t.length - 1] + 2, t);
+  };
+
+  const merge = async (f: File | undefined) => {
+    if (!f || !present) return;
+    await run('Merging…', async () => {
+      const other = await readFile(f);
+      const before = pageTotal;
+      commitStructural(await mergePdf(present.bytes, other, before));
+      setTimeout(() => goTo(before), 100);
+      say(`Appended ${f.name}.`);
+    });
+  };
+
+  // Annotations are drawn into the file only when exporting; redactions are never exported as marks.
+  const flatten = (snap: Snapshot) => bakeAnnotations(snap.bytes, snap.annotations);
+
+  const extract = () =>
+    run('Extracting…', async () => {
+      if (!present) return;
+      const t = targets();
+      const out = await extractPages(await flatten(present), t);
+      download(out, fileName.replace(/\.pdf$/i, '') + `-pages-${t[0] + 1}${t.length > 1 ? `-${t[t.length - 1] + 1}` : ''}.pdf`);
+    });
+
+  // ------------------------------------------------------------ stamping
+
+  const stamp = (r: StampResult) => {
+    setDialog(null);
+    return run('Applying…', async () => {
+      if (!present) return;
+      const out = r.kind === 'watermark' ? await addWatermark(present.bytes, r.options) : await addPageNumbers(present.bytes, r.options);
+      hist.commit({ bytes: out, annotations });
+    });
+  };
+
+  // ------------------------------------------------------------- images
+
+  const placeImage = async (dataUrl: string, maxW: number) => {
+    const img = await loadImage(dataUrl);
+    const size = pdf?.sizes[current];
+    if (!size) return;
+    const w = Math.min(maxW, img.naturalWidth, size.w - 40);
+    const h = (w * img.naturalHeight) / img.naturalWidth;
+    addAnnotation(current, { id: newId(), type: 'image', x: (size.w - w) / 2, y: (size.h - h) / 2, w, h, dataUrl });
+    setToolState('cursor');
+  };
+
+  const addImageFile = async (f: File | undefined) => {
+    if (!f) return;
+    await run('Adding image…', async () => {
+      let url = await fileToDataUrl(f);
+      if (!/^data:image\/(png|jpeg)/.test(url)) {
+        // Convert other formats (webp, gif, …) to PNG; PDFs can only embed PNG/JPEG here.
+        const img = await loadImage(url);
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        c.getContext('2d')!.drawImage(img, 0, 0);
+        url = c.toDataURL('image/png');
+      }
+      await placeImage(url, 240);
+    });
+  };
+
+  const highlightSelection = () => {
+    const sel = window.getSelection();
+    const root = viewerRef.current;
+    if (!sel || sel.isCollapsed || !root) return say('Select some text in the document first.');
+    const rects = [...sel.getRangeAt(0).getClientRects()].filter((r) => r.width > 1 && r.height > 1);
+    const added: { page: number; a: Annotation }[] = [];
+    root.querySelectorAll<HTMLElement>('[data-page]').forEach((el) => {
+      const pr = el.getBoundingClientRect();
+      const page = Number(el.dataset.page);
+      for (const r of rects) {
+        const inside = r.left >= pr.left - 1 && r.right <= pr.right + 1 && r.top >= pr.top - 1 && r.bottom <= pr.bottom + 1;
+        if (!inside) continue;
+        added.push({
+          page,
+          a: {
+            id: newId(),
+            type: 'highlight',
+            x: (r.left - pr.left) / scale,
+            y: (r.top - pr.top) / scale,
+            w: r.width / scale,
+            h: r.height / scale,
+            color: toolColors.highlight,
+          },
+        });
+      }
+    });
+    if (!added.length) return say('Could not find the selected text on a page.');
+    commitAnnotations((m) => {
+      const next = { ...m };
+      for (const { page, a } of added) next[page] = [...(next[page] ?? []), a];
+      return next;
+    });
+    sel.removeAllRanges();
+  };
+
+  // ----------------------------------------------------------- redaction
+
+  const redactCount = Object.values(annotations).reduce((n, l) => n + l.filter((a) => a.type === 'redact').length, 0);
+
+  // Rasterizes every page that has redaction boxes, so the covered text and
+  // graphics are removed from the file rather than merely hidden.
+  const redactSnapshot = async (snap: Snapshot): Promise<Snapshot> => {
+    const marks: AnnotationMap = {};
+    const keep: AnnotationMap = {};
+    const bake: AnnotationMap = {};
+    for (const [k, list] of Object.entries(snap.annotations)) {
+      const reds = list.filter((a) => a.type === 'redact');
+      if (reds.length) {
+        marks[+k] = reds;
+        bake[+k] = list.filter((a) => a.type !== 'redact');
+      } else keep[+k] = list;
+    }
+    const flat = await bakeAnnotations(snap.bytes, bake);
+    const images = await rasterizePages(flat, Object.keys(marks).map(Number), (ctx, index, f) => {
+      ctx.fillStyle = '#000';
+      for (const a of marks[index]) if (a.type === 'redact') ctx.fillRect(a.x * f, a.y * f, a.w * f, a.h * f);
+    });
+    return { bytes: await replacePagesWithImages(flat, images), annotations: keep };
+  };
+
+  const applyRedactions = () =>
+    run('Redacting…', async () => {
+      if (!present || !redactCount) return;
+      const ok = window.confirm(
+        `Permanently redact ${redactCount} area(s)?\n\nAffected pages are converted to images (their text will no longer be selectable) and the original content is removed from the file. You can still undo this until you save.`,
+      );
+      if (!ok) return;
+      hist.commit(await redactSnapshot(present));
+      setSelection(null);
+      say('Redactions applied.');
+    });
+
+  // ---------------------------------------------------------------- saving
+
+  const save = () =>
+    run('Saving…', async () => {
+      if (!present) return;
+      let snap = present;
+      if (redactCount && window.confirm(`${redactCount} redaction box(es) haven't been applied yet, so the covered content would still be in the saved file.\n\nApply them now?`)) {
+        snap = await redactSnapshot(snap);
+        hist.commit(snap);
+      }
+      download(await flatten(snap), fileName.replace(/\.pdf$/i, '') + '-edited.pdf');
+    });
+
+  const applyForm = (values: FormValues) =>
+    run('Filling form…', async () => {
+      if (!present) return;
+      hist.commit({ bytes: await fillFormFields(present.bytes, values), annotations });
+      say('Form updated.');
+    });
+
+  // ------------------------------------------------------------- shortcuts
+
+  const latest = useRef({ save, deleteSel: () => {}, hist, goTo });
+  latest.current = {
+    save,
+    hist,
+    goTo,
+    deleteSel: () => selection && deleteAnnotation(selection.page, selection.id),
+  };
+
+  // ------------------------------------------------------------------ PWA
+
+  const pwa = usePwa();
+  const openFileRef = useRef(openFile);
+  openFileRef.current = openFile;
+  useLaunchFiles(useCallback((f: File) => void openFileRef.current(f), []));
+
+  // Warn before closing the tab/window with unsaved edits.
+  useEffect(() => {
+    if (!hist.canUndo) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hist.canUndo]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 's') {
+        e.preventDefault();
+        latest.current.save();
+      } else if (mod && k === 'o') {
+        e.preventDefault();
+        openInput.current?.click();
+      } else if (mod && k === 'f') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (mod && (k === '=' || k === '+')) {
+        e.preventDefault();
+        setScale((s) => clampScale(s * 1.2));
+      } else if (mod && k === '-') {
+        e.preventDefault();
+        setScale((s) => clampScale(s / 1.2));
+      } else if (!typing && mod && k === 'z') {
+        e.preventDefault();
+        e.shiftKey ? latest.current.hist.redo() : latest.current.hist.undo();
+      } else if (!typing && mod && k === 'y') {
+        e.preventDefault();
+        latest.current.hist.redo();
+      } else if (!typing && (k === 'delete' || k === 'backspace')) {
+        latest.current.deleteSel();
+      } else if (!typing && k === 'escape') {
+        setToolState('cursor');
+        setSelection(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // --------------------------------------------------------------- render
+
+  const t = pageSel.size ? [...pageSel].sort((a, b) => a - b) : [current];
+  const toolbar = (
+    <Toolbar
+      hasDoc={!!pdf}
+      tool={tool}
+      setTool={setTool}
+      canUndo={hist.canUndo}
+      canRedo={hist.canRedo}
+      scale={scale}
+      query={query}
+      setQuery={setQuery}
+      hitCount={hits.length}
+      hitIndex={hitIndex}
+      stepHit={stepHit}
+      selected={selected}
+      toolColor={drawStyle.color}
+      style={drawStyle}
+      redactCount={redactCount}
+      pageSelectionSize={pageSel.size}
+      canMoveUp={t[0] > 0}
+      canMoveDown={t[t.length - 1] < pageTotal - 1}
+      searchRef={searchRef}
+      canInstall={pwa.canInstall}
+      onInstall={pwa.install}
+      actions={{
+        open: () => openInput.current?.click(),
+        save,
+        merge: () => mergeInput.current?.click(),
+        undo: hist.undo,
+        redo: hist.redo,
+        zoom: (d) => setScale((s) => clampScale(s * (d > 0 ? 1.2 : 1 / 1.2))),
+        fit: fitWidth,
+        rotate,
+        remove: removePages,
+        duplicate,
+        blank: addBlank,
+        move: moveBy,
+        extract,
+        highlightSelection,
+        addImage: () => imageInput.current?.click(),
+        signature: () => setDialog('signature'),
+        applyRedactions,
+        stamp: () => setDialog('stamp'),
+        setColor,
+        setWidth,
+        deleteSelected: () => selection && deleteAnnotation(selection.page, selection.id),
+      }}
+    />
+  );
+
+  return (
+    <div
+      className="app"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => e.currentTarget === e.target && setDragOver(false)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragOver(false);
+        openFile(e.dataTransfer.files[0]);
+      }}
+    >
+      {toolbar}
+      <input ref={openInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={mergeInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { merge(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={imageInput} type="file" accept="image/*" hidden onChange={(e) => { addImageFile(e.target.files?.[0]); e.target.value = ''; }} />
+
+      <div className="main">
+        {pdf && present && (
+          <aside className="sidebar">
+            <div className="tabs">
+              <button className={sideTab === 'pages' ? 'active' : ''} onClick={() => setSideTab('pages')}>
+                <LayoutGrid size={14} /> Pages
+              </button>
+              <button className={sideTab === 'forms' ? 'active' : ''} onClick={() => setSideTab('forms')}>
+                <FormInput size={14} /> Forms
+              </button>
+            </div>
+            {sideTab === 'pages' ? (
+              <div className="thumbs" onDragLeave={() => setDropTarget(null)}>
+                {pdf.sizes.map((s, i) => (
+                  <Thumbnail
+                    key={i}
+                    pdf={pdf.doc}
+                    index={i}
+                    width={s.w}
+                    height={s.h}
+                    selected={pageSel.has(i)}
+                    current={current === i}
+                    dropBefore={dropTarget === i}
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey) {
+                        setPageSel((p) => {
+                          const n = new Set(p);
+                          n.has(i) ? n.delete(i) : n.add(i);
+                          return n;
+                        });
+                      } else if (e.shiftKey) {
+                        const [a, b] = [Math.min(current, i), Math.max(current, i)];
+                        setPageSel(new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k)));
+                      } else setPageSel(new Set([i]));
+                      goTo(i);
+                    }}
+                    onDragStart={(e) => {
+                      const group = pageSel.has(i) ? [...pageSel] : [i];
+                      if (!pageSel.has(i)) setPageSel(new Set([i]));
+                      dragPages.current = group;
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', 'pages');
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragPages.current.length) return;
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setDropTarget(e.clientY < r.top + r.height / 2 ? i : i + 1);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const to = dropTarget ?? i;
+                      const group = dragPages.current;
+                      dragPages.current = [];
+                      setDropTarget(null);
+                      if (group.length) move(to, group);
+                    }}
+                  />
+                ))}
+                <div
+                  className={`thumb-end${dropTarget === pageTotal ? ' drop-before' : ''}`}
+                  onDragOver={(e) => {
+                    if (!dragPages.current.length) return;
+                    e.preventDefault();
+                    setDropTarget(pageTotal);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const group = dragPages.current;
+                    dragPages.current = [];
+                    setDropTarget(null);
+                    if (group.length) move(pageTotal, group);
+                  }}
+                />
+              </div>
+            ) : (
+              bytes && <FormsPanel bytes={bytes} onApply={applyForm} />
+            )}
+          </aside>
+        )}
+
+        <div className="viewer" ref={viewerRef} onScroll={onScroll}>
+          {pdf && present ? (
+            <div className="pages">
+              {pdf.sizes.map((s, i) => (
+                <PageView
+                  key={i}
+                  pdf={pdf.doc}
+                  index={i}
+                  width={s.w}
+                  height={s.h}
+                  scale={scale}
+                  annotations={annotations[i] ?? []}
+                  tool={tool}
+                  style={drawStyle}
+                  selectedId={selection?.page === i ? selection.id : null}
+                  editingId={editing?.page === i ? editing.id : null}
+                  query={query}
+                  onSelect={(id) => {
+                    setSelection(id ? { page: i, id } : null);
+                    if (!id) setEditing(null);
+                  }}
+                  onCreate={(a) => addAnnotation(i, a)}
+                  onChange={(a) => changeAnnotation(i, a)}
+                  onChangeEnd={hist.endLive}
+                  onEdit={(id) => setEditing(id ? { page: i, id } : null)}
+                  onDelete={(id) => deleteAnnotation(i, id)}
+                  onToolDone={() => setToolState('cursor')}
+                />
+              ))}
+            </div>
+          ) : bytes ? (
+            <div className="empty"><Loader2 className="spin" size={28} /></div>
+          ) : (
+            <div className="empty">
+              <FileText size={56} strokeWidth={1.2} />
+              <h1>Nebula PDF</h1>
+              <p>Read, annotate, reorganize, sign and redact PDFs — entirely in your browser.</p>
+              <button className="primary big" onClick={() => openInput.current?.click()}>
+                <Upload size={18} /> Open a PDF
+              </button>
+              <small>or drop a file anywhere</small>
+              {pwa.canInstall && (
+                <button className="link" onClick={pwa.install}>
+                  <DownloadCloud size={15} /> Install as an app
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {pdf && (
+        <footer className="statusbar">
+          <span>{fileName}</span>
+          <span>
+            Page {current + 1} of {pageTotal}
+          </span>
+        </footer>
+      )}
+      {dialog === 'stamp' && <StampDialog onClose={() => setDialog(null)} onApply={stamp} />}
+      {dialog === 'signature' && (
+        <SignatureDialog
+          onClose={() => setDialog(null)}
+          onUse={(url) => {
+            setDialog(null);
+            run('Placing…', () => placeImage(url, 160));
+          }}
+        />
+      )}
+      {busy && (
+        <div className="busy">
+          <Loader2 className="spin" size={20} /> {busy}
+        </div>
+      )}
+      {(pwa.needRefresh || pwa.offlineReady) && (
+        <div className="update-banner">
+          {pwa.needRefresh ? (
+            <>
+              <span>A new version is available.{hist.canUndo ? ' Save your work first — reloading discards unsaved edits.' : ''}</span>
+              <button className="primary" onClick={pwa.update}>Reload</button>
+            </>
+          ) : (
+            <>
+              <span>Ready to work offline.</span>
+              <button onClick={pwa.dismissOffline}>OK</button>
+            </>
+          )}
+        </div>
+      )}
+      {toast && <div className="toast" onClick={() => setToast('')}>{toast}</div>}
+      {dragOver && <div className="drop-overlay">Drop a PDF to open it</div>}
+    </div>
+  );
+}
