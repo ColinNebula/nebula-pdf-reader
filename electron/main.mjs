@@ -1,7 +1,7 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.join(here, '..', 'dist-app');
@@ -14,6 +14,19 @@ const ORIGIN = 'app://nebula';
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+};
 
 let win = null;
 let rendererReady = false;
@@ -148,12 +161,20 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
-    protocol.handle('app', (request) => {
+    // Read with fs (not net.fetch) so files inside the packaged app.asar resolve too.
+    protocol.handle('app', async (request) => {
       let pathname = decodeURIComponent(new URL(request.url).pathname);
       if (pathname === '/') pathname = '/index.html';
       const file = path.normalize(path.join(APP_DIR, pathname));
       if (!file.startsWith(APP_DIR + path.sep)) return new Response('Forbidden', { status: 403 });
-      return net.fetch(pathToFileURL(file).toString());
+      try {
+        const body = await fs.readFile(file);
+        return new Response(body, {
+          headers: { 'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream' },
+        });
+      } catch {
+        return new Response('Not found', { status: 404 });
+      }
     });
 
     // The app needs no special permissions (camera, location, notifications, …).

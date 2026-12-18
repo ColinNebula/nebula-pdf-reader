@@ -7,7 +7,7 @@
 
 **Read, annotate, reorganize, sign and redact PDFs — privately, in your browser.**
 
-An installable, offline-capable Progressive Web App. No uploads, no accounts, no server: your documents never leave your device.
+An installable, offline-capable Progressive Web App, also available as a desktop app for Windows, macOS and Linux. No uploads, no accounts, no server: your documents never leave your device.
 
 [Live app](https://colinnebula.github.io/nebula-pdf-reader/) · [Report a bug](https://github.com/ColinNebula/nebula-pdf-reader/issues) · [Support the project](#-support-the-project)
 
@@ -24,6 +24,7 @@ An installable, offline-capable Progressive Web App. No uploads, no accounts, no
 - [Using the app](#using-the-app)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Install as an app (PWA)](#install-as-an-app-pwa)
+- [Desktop app (Electron)](#desktop-app-electron)
 - [Privacy](#privacy)
 - [Limitations](#limitations)
 - [Tech stack](#tech-stack)
@@ -118,6 +119,10 @@ Open the URL Vite prints (usually http://localhost:5173).
 | `npm run build` | Type-check, then produce a production build in `dist/` |
 | `npm run preview` | Serve the production build locally (needed to test the service worker) |
 | `npm run deploy` | Build and publish `dist/` to the `gh-pages` branch |
+| `npm run electron:dev` | Run the desktop app against the Vite dev server (hot reload) |
+| `npm run electron:start` | Build the desktop bundle and run it in Electron |
+| `npm run electron:pack` | Package an unpacked desktop app into `release/` (quick check) |
+| `npm run electron:dist` | Build installers for the current OS into `release/` |
 
 ## Using the app
 
@@ -153,6 +158,25 @@ On macOS, use `Cmd` in place of `Ctrl`.
 
 Once installed, Nebula PDF runs in its own window and works offline.
 
+## Desktop app (Electron)
+
+The same app ships as a native desktop application. It adds:
+
+- A real application window and menu, with your PDFs opened from the OS: **double-click a `.pdf`**, use *Open with…*, pass a path on the command line, or use *File → Open…*
+- Single-instance behaviour: opening another PDF while the app is running sends it to the existing window
+- A native "unsaved changes" prompt when closing the window
+- No service worker or network access needed: the app is served from a local `app://` origin with a strict Content-Security-Policy, sandboxed renderer, context isolation and no Node.js in the page
+
+```bash
+npm run electron:dev      # development, with hot reload
+npm run electron:start    # build and run the production bundle
+npm run electron:dist     # build an installer for your OS into release/
+```
+
+`electron:dist` produces an NSIS installer and a portable `.exe` on Windows, a `.dmg` on macOS and an AppImage / `.deb` on Linux. Build each installer on its own operating system. Installers are not code-signed unless you configure a certificate (see the [electron-builder docs](https://www.electron.build/code-signing)), so Windows SmartScreen and macOS Gatekeeper will warn on first launch.
+
+> **Troubleshooting:** if Electron starts as a plain Node process (error such as `does not provide an export named 'BrowserWindow'`), the environment variable `ELECTRON_RUN_AS_NODE` is set in your shell. Unset it (`unset ELECTRON_RUN_AS_NODE` or `$env:ELECTRON_RUN_AS_NODE=$null`). If installing Electron fails inside an npm script, run `npm install --ignore-scripts` then `node node_modules/electron/install.js`.
+
 ## Privacy
 
 Nebula PDF processes everything locally in your browser. Files are read into memory in your browser tab and exported by a normal download. There are no analytics, no accounts and no network requests carrying your documents. The service worker only caches the app's own static files.
@@ -177,13 +201,18 @@ This is an early version; being upfront about what it does not do:
 - [pdf.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist`) for rendering, text layer and search
 - [pdf-lib](https://pdf-lib.js.org/) for editing and exporting
 - [lucide-react](https://lucide.dev/) for icons
+- [Electron](https://www.electronjs.org/) + [electron-builder](https://www.electron.build/) for the desktop app
 
 ## Project structure
 
 ```
+electron/
+├── main.mjs                 # Main process: window, menu, app:// protocol, file associations
+└── preload.cjs              # Sandboxed bridge that delivers opened files to the page
+
 src/
 ├── App.tsx                  # App state, page operations, redaction, saving, shortcuts
-├── pwa.ts                   # Service-worker registration, install prompt, file launch handler
+├── pwa.ts                   # Service-worker registration, install prompt, file launch handlers
 ├── types.ts                 # Annotation and tool types
 ├── useVisible.ts            # Lazy-render hook (IntersectionObserver)
 ├── state/
@@ -226,6 +255,7 @@ Ideas for future versions:
 - Choosing where merged pages are inserted
 - Bookmarks / outline navigation
 - Per-page watermark and page-number ranges
+- Code-signed installers and auto-update for the desktop app
 - Automated tests
 
 Suggestions and pull requests are welcome.
@@ -237,8 +267,8 @@ Nebula PDF is free, open and built in my spare time. If it saves you a trip to a
 | Platform | Link |
 | --- | --- |
 | **GitHub** | [github.com/ColinNebula](https://github.com/ColinNebula) — star the repo, follow, or sponsor |
-| **PayPal** | <!-- TODO: add PayPal link --> |
-| **Ko-fi** | <!-- TODO: add Ko-fi link --> |
+| **PayPal** | @colinNebula |
+| **Ko-fi** | ColinNebula |
 
 Starring the repository and sharing the app helps just as much. Thank you!
 
