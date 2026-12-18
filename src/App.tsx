@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, FormInput, LayoutGrid, Loader2, Upload, DownloadCloud } from 'lucide-react';
+import { FormInput, LayoutGrid, Loader2, Upload, DownloadCloud } from 'lucide-react';
 import Toolbar from './components/Toolbar';
 import PageView from './components/PageView';
 import Thumbnail from './components/Thumbnail';
@@ -791,7 +791,7 @@ export default function App() {
             <div className="empty"><Loader2 className="spin" size={28} /></div>
           ) : (
             <div className="empty">
-              <FileText size={56} strokeWidth={1.2} />
+              <img className="empty-logo" src="/nebula-pdf.png" alt="" />
               <h1>Nebula PDF</h1>
               <p>Read, annotate, reorganize, sign and redact PDFs — entirely in your browser.</p>
               <button className="primary big" onClick={() => openInput.current?.click()}>

@@ -8,7 +8,7 @@ export default defineConfig({
     VitePWA({
       // 'prompt' so an update never reloads the page out from under unsaved edits.
       registerType: 'prompt',
-      includeAssets: ['favicon.ico', 'apple-touch-icon-180x180.png', 'icon.svg'],
+      includeAssets: ['favicon.ico', 'apple-touch-icon-180x180.png', 'nebula-pdf.png'],
       manifest: {
         name: 'Nebula PDF',
         short_name: 'Nebula PDF',

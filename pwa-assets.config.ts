@@ -6,5 +6,5 @@ export default defineConfig({
     maskable: { sizes: [512], padding: 0.15, resizeOptions: { background: '#0e0c1f' } },
     apple: { sizes: [180], padding: 0.1, resizeOptions: { background: '#0e0c1f' } },
   },
-  images: ['public/icon.svg'],
+  images: ['public/nebula-pdf.png'],
 });
