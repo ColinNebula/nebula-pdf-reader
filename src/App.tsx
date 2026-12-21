@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FormInput, LayoutGrid, Loader2, Upload, DownloadCloud } from 'lucide-react';
+import { Lock, FormInput, LayoutGrid, Loader2, Upload, DownloadCloud } from 'lucide-react';
 import Toolbar from './components/Toolbar';
 import PageView from './components/PageView';
 import Thumbnail from './components/Thumbnail';
 import FormsPanel from './components/FormsPanel';
 import { SignatureDialog, StampDialog, type StampResult } from './components/Dialogs';
+import { PasswordDialog, SecurityDialog } from './components/PasswordDialogs';
+import { IncorrectPassword, PasswordRequired, encryptBytes, openPdf, type OpenedPdf } from './pdf/security';
 import { useHistory, type Snapshot } from './state/useHistory';
 import { openPdfjs, rasterizePages, readPageSizes, type PDFDocumentProxy, type PageSize } from './pdf/pdfjs';
 import {
@@ -18,7 +20,6 @@ import {
   insertBlankPage,
   mergePdf,
   movePages,
-  pageCount,
   replacePagesWithImages,
   rotatePages,
   type FormValues,
@@ -148,7 +149,11 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<number[]>([]);
   const [hitIndex, setHitIndex] = useState(0);
-  const [dialog, setDialog] = useState<'stamp' | 'signature' | null>(null);
+  const [dialog, setDialog] = useState<'stamp' | 'signature' | 'security' | null>(null);
+  // Password asked of the user for an encrypted PDF; resolves to null if they cancel.
+  const [passwordAsk, setPasswordAsk] = useState<{ name: string; wrong: boolean; resolve: (pw: string | null) => void } | null>(null);
+  // Password applied to downloaded copies (null = save unencrypted).
+  const [exportPassword, setExportPassword] = useState<string | null>(null);
   const [busy, setBusy] = useState('');
   const [toast, setToast] = useState('');
   const [dropTarget, setDropTarget] = useState<number | null>(null);
@@ -294,10 +299,38 @@ export default function App() {
 
   // ------------------------------------------------------- opening a file
 
+  // Opens a PDF, asking for its password if it has one. Returns null if the user cancels.
+  const openWithPrompt = useCallback(
+    async (data: Uint8Array, name: string): Promise<OpenedPdf | null> => {
+      let password: string | undefined;
+      for (;;) {
+        setBusy('Opening…');
+        try {
+          return await openPdf(data, password);
+        } catch (e) {
+          if (!(e instanceof PasswordRequired || e instanceof IncorrectPassword)) throw e;
+          setBusy('');
+          const entered = await new Promise<string | null>((resolve) =>
+            setPasswordAsk({ name, wrong: e instanceof IncorrectPassword, resolve }),
+          );
+          setPasswordAsk(null);
+          if (entered === null) return null;
+          password = entered;
+        } finally {
+          setBusy('');
+        }
+      }
+    },
+    [],
+  );
+
   const openBytes = useCallback(
-    (data: Uint8Array, name: string) =>
+    (original: Uint8Array, name: string) =>
       run('Opening…', async () => {
-        await pageCount(data); // validates with pdf-lib (rejects encrypted/corrupt files)
+        const opened = await openWithPrompt(original, name);
+        if (!opened) return;
+        const data = opened.bytes;
+        setExportPassword(opened.password);
         fitNext.current = true;
         setPdf(null);
         setCurrent(0);
@@ -309,7 +342,7 @@ export default function App() {
         setFileName(name);
         hist.reset({ bytes: data, annotations: {} });
       }),
-    [run, hist.reset],
+    [run, hist.reset, openWithPrompt],
   );
 
   const openFile = async (f: File | undefined) => {
@@ -543,13 +576,18 @@ export default function App() {
   const merge = async (f: File | undefined) => {
     if (!f || !present) return;
     await run('Merging…', async () => {
-      const other = await readFile(f);
+      const opened = await openWithPrompt(await readFile(f), f.name);
+      if (!opened) return;
+      const other = opened.bytes;
       const before = pageTotal;
       commitStructural(await mergePdf(present.bytes, other, before));
       setTimeout(() => goTo(before), 100);
       say(`Appended ${f.name}.`);
     });
   };
+
+  // Applies the export password, if one is set.
+  const protect = (bytes: Uint8Array) => (exportPassword ? encryptBytes(bytes, exportPassword) : bytes);
 
   // Annotations are drawn into the file only when exporting; redactions are never exported as marks.
   const flatten = (snap: Snapshot) => bakeAnnotations(snap.bytes, snap.annotations, say);
@@ -558,7 +596,7 @@ export default function App() {
     run('Extracting…', async () => {
       if (!present) return;
       const t = targets();
-      const out = await extractPages(await flatten(present), t);
+      const out = await protect(await extractPages(await flatten(present), t));
       download(out, fileName.replace(/\.pdf$/i, '') + `-pages-${t[0] + 1}${t.length > 1 ? `-${t[t.length - 1] + 1}` : ''}.pdf`);
     });
 
@@ -674,7 +712,7 @@ export default function App() {
         snap = await redactSnapshot(snap);
         hist.commit(snap);
       }
-      download(await flatten(snap), fileName.replace(/\.pdf$/i, '') + '-edited.pdf');
+      download(await protect(await flatten(snap)), fileName.replace(/\.pdf$/i, '') + '-edited.pdf');
     });
 
   const applyForm = (values: FormValues) =>
@@ -775,6 +813,7 @@ export default function App() {
       canMoveUp={t[0] > 0}
       canMoveDown={t[t.length - 1] < pageTotal - 1}
       searchRef={searchRef}
+      protectedDoc={!!exportPassword}
       canInstall={pwa.canInstall}
       onInstall={pwa.install}
       actions={{
@@ -796,6 +835,7 @@ export default function App() {
         signature: () => setDialog('signature'),
         applyRedactions,
         stamp: () => setDialog('stamp'),
+        security: () => setDialog('security'),
         setColor,
         setWidth,
         deleteSelected: deleteSelectedAnnotation,
@@ -969,13 +1009,39 @@ export default function App() {
 
       {pdf && (
         <footer className="statusbar">
-          <span>{fileName}</span>
+          <span>
+            {fileName}
+            {exportPassword && (
+              <span className="lock-badge" title="Saved copies are password-protected">
+                <Lock size={12} /> Password-protected
+              </span>
+            )}
+          </span>
           <span>
             Page {current + 1} of {pageTotal}
           </span>
         </footer>
       )}
       {dialog === 'stamp' && <StampDialog onClose={() => setDialog(null)} onApply={stamp} />}
+      {dialog === 'security' && (
+        <SecurityDialog
+          active={!!exportPassword}
+          onClose={() => setDialog(null)}
+          onApply={(pw) => {
+            setExportPassword(pw);
+            setDialog(null);
+            say(pw ? 'Saved and extracted files will be password-protected.' : 'Saved files will no longer be password-protected.');
+          }}
+        />
+      )}
+      {passwordAsk && (
+        <PasswordDialog
+          name={passwordAsk.name}
+          wrong={passwordAsk.wrong}
+          onSubmit={(pw) => passwordAsk.resolve(pw)}
+          onCancel={() => passwordAsk.resolve(null)}
+        />
+      )}
       {dialog === 'signature' && (
         <SignatureDialog
           onClose={() => setDialog(null)}

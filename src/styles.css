@@ -124,3 +124,12 @@ button.link:hover { text-decoration: underline; }
 /* ---- edit existing text ---- */
 .page.edit-text .textLayer span { cursor: text; }
 .page.edit-text .textLayer span:hover { background: rgba(139, 123, 255, 0.28); outline: 1px solid #8b7bff; border-radius: 2px; }
+
+/* ---- password dialogs ---- */
+.password-row { display: flex; align-items: flex-end; gap: 6px; margin-bottom: 10px; }
+.password-row label { flex: 1; display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+.password-row input { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; color: var(--text); }
+.password-row input:focus { outline: none; border-color: var(--accent); }
+.error-text { color: var(--danger); margin: 0 0 4px; }
+.lock-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 12px; color: var(--accent); }
+.modal-actions button.danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); border-radius: 6px; padding: 7px 14px; }

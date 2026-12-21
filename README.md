@@ -84,6 +84,13 @@ Everything works on a single page or a multi-page selection (click, `Ctrl`-click
 - **Reset** puts the original back, and every step is undoable
 - Images drawn inside a nested form object, or merged into groups by the PDF producer, are covered and redrawn instead (with a warning), so the original picture data stays in the file underneath
 
+### Password-protected PDFs
+- Opening an encrypted PDF asks for its password. A wrong password shows an inline error and lets you retry; cancelling leaves the current document untouched
+- Supported encryption: AES-256, AES-128 and RC4 (128 and 40-bit), opened with either the user or the owner password. Merging a protected PDF prompts for its password too
+- The password is used only on your device to decrypt the file in memory; it is never stored or sent anywhere
+- **Protection is kept by default**: a file opened with a password is saved (and extracted) encrypted again with AES-256 under the same password. Use the **Password** button to set a new password on any PDF, change it, or **Remove protection** so saved copies are unencrypted. A lock badge in the status bar shows when saved copies will be encrypted
+- Files that only carry an owner password with restrictions (they open without a password) just open; their print/copy/edit restrictions are advisory flags that this editor does not enforce, like most viewers
+
 ### Forms
 - Detects fillable AcroForm fields (text, checkbox, dropdown, radio group, list)
 - Edit them in the **Forms** sidebar tab and apply the changes to the document
@@ -203,7 +210,7 @@ This is an early version; being upfront about what it does not do:
 - **Text editing replaces whole lines, one run at a time.** There is no reflow or paragraph editing, only horizontal upright text can be edited, and scanned pages (images of text) can't be edited without OCR.
 - **Edited text uses standard fonts**, not the document's original (often subsetted) font, so the look can differ slightly. Characters outside Latin-1 become `?`.
 - **Image editing works on page-level images.** Images inside nested form objects, patterns or tiling can't be edited in place, and resizing is by the image's bounding box.
-- **Encrypted / password-protected PDFs are not supported** and are rejected on open.
+- **Certificate-based (public-key) encryption isn't supported**, only password-based encryption. A forgotten password can't be recovered, and a re-saved file is always AES-256 even if the original used an older cipher.
 - **Added text boxes use the standard Helvetica font**, so characters outside Latin-1 (for example CJK or emoji) are replaced with `?`.
 - **Rotating a page flattens** any annotations on it, because they are stored in the page's current orientation.
 - **Duplicated pages don't copy** annotations placed on the original.
@@ -216,7 +223,7 @@ This is an early version; being upfront about what it does not do:
 - [React](https://react.dev/) 19 + [TypeScript](https://www.typescriptlang.org/)
 - [Vite](https://vite.dev/) with [vite-plugin-pwa](https://vite-pwa-org.netlify.app/) (Workbox)
 - [pdf.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist`) for rendering, text layer and search
-- [pdf-lib](https://pdf-lib.js.org/) for editing and exporting
+- [pdf-lib](https://pdf-lib.js.org/) for editing and exporting, via the maintained [`@cantoo/pdf-lib`](https://github.com/cantoo-scribe/pdf-lib) fork, which adds encrypted-PDF support (installed under the `pdf-lib` name)
 - [lucide-react](https://lucide.dev/) for icons
 - [Electron](https://www.electronjs.org/) + [electron-builder](https://www.electron.build/) for the desktop app
 
@@ -241,6 +248,7 @@ src/
 │   ├── textEditCore.ts      # Pure content-stream tokenizer/rewriter and text-to-operator alignment
 │   ├── imageEdit.ts         # Finding images on a page; moving/replacing/removing them in page content
 │   ├── imageEditCore.ts     # Pure matrix maths and image-operator extraction
+│   ├── security.ts          # Decrypting on open (password prompts) and AES-256 encryption on save
 │   └── geometry.ts          # Annotation bounds and transforms
 └── components/
     ├── Toolbar.tsx
@@ -248,7 +256,8 @@ src/
     ├── AnnotationLayer.tsx  # SVG overlay: drawing, selecting, moving, resizing
     ├── Thumbnail.tsx
     ├── FormsPanel.tsx
-    └── Dialogs.tsx          # Watermark / page numbers and signature dialogs
+    ├── Dialogs.tsx          # Watermark / page numbers and signature dialogs
+    └── PasswordDialogs.tsx  # Open-password prompt and password-protection settings
 ```
 
 Annotations are kept in "view space" (PDF points, origin top-left of the page as displayed) and converted to PDF coordinates, including page rotation, only when exporting.
@@ -279,7 +288,6 @@ Ideas for future versions:
 
 - Paragraph-level text editing with reflow, and matching the original embedded font
 - Cropping, rotating and flipping existing images
-- Support for password-protected PDFs
 - Embedded Unicode fonts for added text
 - Annotation copy on page duplicate, and rotation without flattening
 - Choosing where merged pages are inserted
