@@ -26,6 +26,7 @@ import {
 } from './pdf/edit';
 import { newId } from './pdf/geometry';
 import { findTextAt, type TextEditAnnotation } from './pdf/textEdit';
+import type { ImageBox, ImageEditAnnotation } from './pdf/imageEdit';
 import { useLaunchFiles, usePwa } from './pwa';
 import type { Annotation, AnnotationMap, Selection, Tool } from './types';
 
@@ -85,6 +86,31 @@ function loadImage(url: string) {
   });
 }
 
+// Reads an image file as a PNG/JPEG data URL (PDFs can only embed those; other formats are converted).
+async function fileToImageDataUrl(f: File) {
+  let url = await fileToDataUrl(f);
+  if (!/^data:image\/(png|jpeg)/.test(url)) {
+    const img = await loadImage(url);
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    c.getContext('2d')!.drawImage(img, 0, 0);
+    url = c.toDataURL('image/png');
+  }
+  return url;
+}
+
+// Pixels of the page canvas under `box` (view space), as a PNG data URL.
+function cropCanvas(canvas: HTMLCanvasElement | null | undefined, scale: number, box: ImageBox) {
+  if (!canvas) return '';
+  const k = (canvas.width / (parseFloat(canvas.style.width) || canvas.width)) * scale;
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(box.w * k));
+  out.height = Math.max(1, Math.round(box.h * k));
+  out.getContext('2d')!.drawImage(canvas, box.x * k, box.y * k, box.w * k, box.h * k, 0, 0, out.width, out.height);
+  return out.toDataURL('image/png');
+}
+
 const fileToDataUrl = (f: File) =>
   new Promise<string>((res, rej) => {
     const r = new FileReader();
@@ -108,8 +134,16 @@ export default function App() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [editing, setEditing] = useState<Selection | null>(null);
   // A text edit that has been started but not yet changed; only enters the undo history once it differs from the original.
-  const [draft, setDraft] = useState<{ page: number; a: TextEditAnnotation } | null>(null);
+  type Draft = { page: number; a: TextEditAnnotation | ImageEditAnnotation };
+  const [draft, setDraftState] = useState<Draft | null>(null);
+  // Mirrors `draft` so handlers captured mid-drag still see the current value.
+  const draftRef = useRef<Draft | null>(null);
+  const setDraft = (d: Draft | null) => {
+    draftRef.current = d;
+    setDraftState(d);
+  };
   const editHintShown = useRef(false);
+  const imageHintShown = useRef(false);
   const [sideTab, setSideTab] = useState<'pages' | 'forms'>('pages');
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<number[]>([]);
@@ -125,6 +159,7 @@ export default function App() {
   const openInput = useRef<HTMLInputElement>(null);
   const mergeInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
+  const replaceInput = useRef<HTMLInputElement>(null);
   const dragPages = useRef<number[]>([]);
   const fitNext = useRef(true);
   const toastTimer = useRef<number>(undefined);
@@ -295,7 +330,16 @@ export default function App() {
   };
 
   const changeAnnotation = (page: number, a: Annotation) => {
-    if (draft && a.id === draft.a.id && a.type === 'textedit') return setDraft({ page, a });
+    const d = draftRef.current;
+    if (d && a.id === d.a.id) {
+      if (a.type === 'textedit') return setDraft({ page, a });
+      if (a.type === 'imageedit') {
+        // First real change to a picked image: it joins the annotations as one undo step.
+        setDraft(null);
+        hist.setLive((m) => ({ ...m, [page]: [...(m[page] ?? []), a] }));
+        return;
+      }
+    }
     hist.setLive((m) => ({ ...m, [page]: (m[page] ?? []).map((x) => (x.id === a.id ? a : x)) }));
   };
 
@@ -306,20 +350,22 @@ export default function App() {
     setEditing(null);
   };
 
-  const selected = useMemo(
-    () => (selection ? (annotations[selection.page] ?? []).find((a) => a.id === selection.id) ?? null : null),
-    [selection, annotations],
-  );
+  const selected = useMemo(() => {
+    if (!selection) return null;
+    const found = (annotations[selection.page] ?? []).find((a) => a.id === selection.id);
+    if (found) return found;
+    return draft && draft.page === selection.page && draft.a.id === selection.id ? draft.a : null;
+  }, [selection, annotations, draft]);
 
   const finishDraft = () => {
-    if (!draft) return;
-    const d = draft;
+    const d = draftRef.current;
+    if (!d || d.a.type !== 'textedit') return;
     setDraft(null);
     if (d.a.text !== d.a.original) addAnnotation(d.page, d.a);
   };
 
   const startTextEdit = async (page: number, x: number, y: number) => {
-    if (!pdf || draft) return;
+    if (!pdf || draftRef.current) return;
     const canvas = viewerRef.current?.querySelector<HTMLCanvasElement>(`[data-page="${page}"] .page-canvas canvas`);
     const a = await findTextAt(await pdf.doc.getPage(page + 1), x, y, newId(), (sx, sy) => sampleColor(canvas, scale, sx, sy));
     if (!a) return;
@@ -333,14 +379,80 @@ export default function App() {
       editHintShown.current = true;
       say('Click any text to edit it. Enter applies, Esc cancels.');
     }
+    if (t === 'editimage' && !imageHintShown.current) {
+      imageHintShown.current = true;
+      say('Click an image to select it. Drag to move or resize; use Replace or Remove in the toolbar.');
+    }
+    if (draftRef.current?.a.type === 'imageedit') setDraft(null);
     setToolState(t);
     setSelection(null);
     setEditing(null);
   };
 
+  // Selecting an existing image (without changing it yet) creates a draft; see changeAnnotation.
+  const pickImage = (page: number, box: ImageBox) => {
+    const existing = (annotations[page] ?? []).find((a) => a.type === 'imageedit' && a.index === box.index);
+    if (existing) {
+      setSelection({ page, id: existing.id });
+      return setToolState('cursor');
+    }
+    const canvas = viewerRef.current?.querySelector<HTMLCanvasElement>(`[data-page="${page}"] .page-canvas canvas`);
+    const a: ImageEditAnnotation = {
+      id: newId(),
+      type: 'imageedit',
+      x: box.x,
+      y: box.y,
+      w: box.w,
+      h: box.h,
+      ox: box.x,
+      oy: box.y,
+      ow: box.w,
+      oh: box.h,
+      index: box.index,
+      mode: 'keep',
+      dataUrl: null,
+      aspect: box.w / box.h,
+      crop: cropCanvas(canvas, scale, box),
+      bg: sampleColor(canvas, scale, box.x - 3, box.y + box.h / 2),
+    };
+    setDraft({ page, a });
+    setSelection({ page, id: a.id });
+    setToolState('cursor');
+  };
+
+  const updateSelectedImage = (patch: Partial<ImageEditAnnotation>) => {
+    if (!selected || !selection || selected.type !== 'imageedit') return;
+    changeAnnotation(selection.page, { ...selected, ...patch });
+    hist.endLive();
+  };
+
+  const replaceImageFile = async (f: File | undefined) => {
+    if (!f) return;
+    await run('Replacing image…', async () => {
+      const dataUrl = await fileToImageDataUrl(f);
+      const img = await loadImage(dataUrl);
+      updateSelectedImage({ mode: 'replace', dataUrl, aspect: img.naturalWidth / img.naturalHeight });
+    });
+  };
+
+  // Undo all edits to the selected image (restores the original).
+  const resetSelectedImage = () => {
+    if (!selection) return;
+    if (draftRef.current?.a.id === selection.id) setDraft(null);
+    else deleteAnnotation(selection.page, selection.id);
+    setSelection(null);
+  };
+
+  // Delete key / button: removes a selected image from the page; other annotations are deleted.
+  const deleteSelectedAnnotation = () => {
+    if (!selection) return;
+    if (selected?.type === 'imageedit') updateSelectedImage({ mode: 'delete' });
+    else deleteAnnotation(selection.page, selection.id);
+  };
+
   const setColor = (c: string) => {
     if (selected && selection) {
-      if (selected.type === 'image' || selected.type === 'redact') return;
+      if (selected.type === 'image' || selected.type === 'redact' || selected.type === 'imageedit') return;
       changeAnnotation(selection.page, { ...selected, color: c });
       hist.endLive();
     } else if (tool in DEFAULT_COLORS) setToolColors((p) => ({ ...p, [tool]: c }));
@@ -476,17 +588,7 @@ export default function App() {
   const addImageFile = async (f: File | undefined) => {
     if (!f) return;
     await run('Adding image…', async () => {
-      let url = await fileToDataUrl(f);
-      if (!/^data:image\/(png|jpeg)/.test(url)) {
-        // Convert other formats (webp, gif, …) to PNG; PDFs can only embed PNG/JPEG here.
-        const img = await loadImage(url);
-        const c = document.createElement('canvas');
-        c.width = img.naturalWidth;
-        c.height = img.naturalHeight;
-        c.getContext('2d')!.drawImage(img, 0, 0);
-        url = c.toDataURL('image/png');
-      }
-      await placeImage(url, 240);
+      await placeImage(await fileToImageDataUrl(f), 240);
     });
   };
 
@@ -589,7 +691,7 @@ export default function App() {
     save,
     hist,
     goTo,
-    deleteSel: () => selection && deleteAnnotation(selection.page, selection.id),
+    deleteSel: deleteSelectedAnnotation,
   };
 
   useEffect(() => {
@@ -696,7 +798,10 @@ export default function App() {
         stamp: () => setDialog('stamp'),
         setColor,
         setWidth,
-        deleteSelected: () => selection && deleteAnnotation(selection.page, selection.id),
+        deleteSelected: deleteSelectedAnnotation,
+        replaceImage: () => replaceInput.current?.click(),
+        removeImage: () => updateSelectedImage({ mode: 'delete' }),
+        resetImage: resetSelectedImage,
       }}
     />
   );
@@ -721,6 +826,7 @@ export default function App() {
       {toolbar}
       <input ref={openInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
       <input ref={mergeInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { merge(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={replaceInput} type="file" accept="image/*" hidden onChange={(e) => { replaceImageFile(e.target.files?.[0]); e.target.value = ''; }} />
       <input ref={imageInput} type="file" accept="image/*" hidden onChange={(e) => { addImageFile(e.target.files?.[0]); e.target.value = ''; }} />
 
       <div className="main">
@@ -836,6 +942,7 @@ export default function App() {
                   onDelete={(id) => deleteAnnotation(i, id)}
                   onToolDone={() => setToolState('cursor')}
                   onTextClick={(x, y) => startTextEdit(i, x, y)}
+                  onImagePick={(box) => pickImage(i, box)}
                 />
               ))}
             </div>

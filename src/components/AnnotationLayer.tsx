@@ -2,6 +2,7 @@ import { useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { LINE_HEIGHT, TEXT_PAD } from '../pdf/edit';
 import { bounds, newId, normRect, withBounds } from '../pdf/geometry';
 import { NOTE_BG, type Annotation, type DrawStyle, type Rect, type Tool } from '../types';
+import type { ImageBox } from '../pdf/imageEdit';
 
 interface Props {
   width: number; // page size at scale 1
@@ -19,6 +20,8 @@ interface Props {
   onEdit: (id: string | null) => void;
   onDelete: (id: string) => void;
   onToolDone: () => void;
+  imageBoxes: ImageBox[]; // existing images, shown as clickable targets in edit-image mode
+  onImagePick: (box: ImageBox) => void;
 }
 
 const TEXT_STYLE = {
@@ -114,16 +117,18 @@ function Shape({ a }: { a: Annotation }) {
       return <image href={a.dataUrl} x={a.x} y={a.y} width={a.w} height={a.h} preserveAspectRatio="none" />;
     case 'text':
     case 'textedit':
-      return null; // rendered by TextBox / TextEditBox
+    case 'imageedit':
+      return null; // rendered by TextBox / TextEditBox / ImageEditBox
   }
 }
 
 export default function AnnotationLayer(p: Props) {
-  const { width, height, scale, annotations, tool, style, selectedId, editingId } = p;
+  const { width, height, scale, annotations, tool, style, selectedId, editingId, imageBoxes } = p;
   const svgRef = useRef<SVGSVGElement>(null);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const cursor = tool === 'cursor';
   // In both of these modes the page underneath (text layer) stays clickable.
+  const imageMode = tool === 'editimage';
   const passive = cursor || tool === 'edittext';
 
   const toPt = (e: { clientX: number; clientY: number }) => {
@@ -143,7 +148,7 @@ export default function AnnotationLayer(p: Props) {
   };
 
   function startCreate(e: RPointerEvent) {
-    if (passive || e.button !== 0) return;
+    if (passive || imageMode || e.button !== 0) return;
     e.preventDefault();
     p.onSelect(null);
     const start = toPt(e);
@@ -212,7 +217,7 @@ export default function AnnotationLayer(p: Props) {
         let r: Rect;
         if (kind === 'move') {
           r = { ...b, x: b.x + dx, y: b.y + dy };
-        } else if (a.type === 'image') {
+        } else if (a.type === 'image' || (a.type === 'imageedit' && a.mode === 'keep')) {
           const w = Math.max(b.w + dx, 8);
           r = { ...b, w, h: (w * b.h) / b.w };
         } else {
@@ -236,7 +241,7 @@ export default function AnnotationLayer(p: Props) {
       width={width * scale}
       height={height * scale}
       viewBox={`0 0 ${width} ${height}`}
-      style={{ pointerEvents: passive ? 'none' : 'auto', cursor: passive ? 'default' : 'crosshair', touchAction: passive ? 'auto' : 'none' }}
+      style={{ pointerEvents: passive ? 'none' : 'auto', cursor: passive ? 'default' : imageMode ? 'pointer' : 'crosshair', touchAction: passive ? 'auto' : 'none' }}
       onPointerDown={startCreate}
     >
       {all.map((a) => {
@@ -261,7 +266,9 @@ export default function AnnotationLayer(p: Props) {
             onMouseDown={interactive && tool === 'edittext' ? (e) => e.preventDefault() : undefined}
             onDoubleClick={interactive && (a.type === 'text' || a.type === 'textedit') ? () => p.onEdit(a.id) : undefined}
           >
-            {a.type === 'textedit' ? (
+            {a.type === 'imageedit' ? (
+              <ImageEditBox a={a} />
+            ) : a.type === 'textedit' ? (
               <TextEditBox
                 a={a}
                 editing={editingId === a.id}
@@ -284,6 +291,26 @@ export default function AnnotationLayer(p: Props) {
           </g>
         );
       })}
+      {imageMode &&
+        imageBoxes.map((b) => (
+          <rect
+            key={b.index}
+            x={b.x}
+            y={b.y}
+            width={b.w}
+            height={b.h}
+            fill="rgba(139,123,255,0.14)"
+            stroke="#8b7bff"
+            strokeWidth={1.5}
+            strokeDasharray="5 3"
+            style={{ cursor: 'pointer' }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onImagePick(b);
+            }}
+          />
+        ))}
       {sb && selected && cursor && (
         <g>
           <rect
@@ -297,7 +324,7 @@ export default function AnnotationLayer(p: Props) {
             strokeDasharray="4 3"
             pointerEvents="none"
           />
-          {selected.type !== 'textedit' && (
+          {selected.type !== 'textedit' && !(selected.type === 'imageedit' && selected.mode === 'delete') && (
           <rect
             x={sb.x + sb.w - 3}
             y={sb.y + sb.h - 3}
@@ -413,6 +440,32 @@ function TextEditBox({
         <text x={a.ox} y={a.oy} fontSize={a.size} fill={a.color} style={{ ...font, whiteSpace: 'pre' }}>
           {a.text}
         </text>
+      )}
+    </>
+  );
+}
+
+// An existing image after editing: the original spot is covered, and the
+// (moved) original pixels or the replacement are drawn where it should end up.
+function ImageEditBox({ a }: { a: Extract<Annotation, { type: 'imageedit' }> }) {
+  return (
+    <>
+      <rect x={a.ox - 0.5} y={a.oy - 0.5} width={a.ow + 1} height={a.oh + 1} fill={a.bg} />
+      {a.mode === 'delete' ? (
+        <rect
+          x={a.ox}
+          y={a.oy}
+          width={a.ow}
+          height={a.oh}
+          fill="rgba(255,92,122,0.08)"
+          stroke="#ff5c7a"
+          strokeWidth={1.5}
+          strokeDasharray="5 3"
+        />
+      ) : a.mode === 'replace' && a.dataUrl ? (
+        <image href={a.dataUrl} x={a.x} y={a.y} width={a.w} height={a.h} preserveAspectRatio="xMidYMid meet" />
+      ) : (
+        <image href={a.crop} x={a.x} y={a.y} width={a.w} height={a.h} preserveAspectRatio="none" />
       )}
     </>
   );

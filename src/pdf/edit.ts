@@ -15,6 +15,7 @@ import {
 } from 'pdf-lib';
 import type { Annotation, AnnotationMap } from '../types';
 import { removeOriginals, type TextEditAnnotation } from './textEdit';
+import { applyImageEdits, isChanged, type ImageEditAnnotation } from './imageEdit';
 
 const load = (bytes: Uint8Array) => PDFDocument.load(bytes, { updateMetadata: false });
 
@@ -136,12 +137,30 @@ export async function bakeAnnotations(
     );
   }
 
+  // Move / replace / remove existing images in the page content.
+  const imageEdits = new Map<number, ImageEditAnnotation[]>();
+  for (const [key, list] of Object.entries(annotations)) {
+    const t = list.filter((a): a is ImageEditAnnotation => a.type === 'imageedit');
+    if (t.length) imageEdits.set(Number(key), t);
+  }
+  const imagesDone = imageEdits.size
+    ? await applyImageEdits(doc, bytes, imageEdits, (i) => pageGeom(pages[i]).toUser)
+    : new Set<string>();
+  const imageFallbacks = [...imageEdits.values()].flat().filter((e) => !imagesDone.has(e.id)).length;
+  if (imageFallbacks) {
+    onWarn(
+      `${imageFallbacks} edited image(s) could not be changed in place and were covered and redrawn instead; the original image data is still in the file underneath.`,
+    );
+  }
+
   for (const [key, list] of Object.entries(annotations)) {
     const page = pages[Number(key)];
     if (!page) continue;
     const g = pageGeom(page);
     for (const a of list) {
-      if (a.type === 'textedit') {
+      if (a.type === 'imageedit') {
+        if (!imagesDone.has(a.id) && isChanged(a)) await drawImageEditFallback(doc, page, g, font, a);
+      } else if (a.type === 'textedit') {
         if (!removed.has(a.id)) {
           const p1 = g.toUser(a.x - 1, a.y - 1);
           const p2 = g.toUser(a.x + a.w + 1, a.y + a.h + 1);
@@ -161,6 +180,38 @@ export async function bakeAnnotations(
     }
   }
   return doc.save();
+}
+
+// Used when an image can't be changed in its content stream: cover the old
+// spot and draw the (moved or replacement) image on top.
+async function drawImageEditFallback(doc: PDFDocument, page: PDFPage, g: Geom, font: PDFFont, e: ImageEditAnnotation) {
+  const p1 = g.toUser(e.ox - 0.5, e.oy - 0.5);
+  const p2 = g.toUser(e.ox + e.ow + 0.5, e.oy + e.oh + 0.5);
+  page.drawRectangle({
+    x: Math.min(p1.x, p2.x),
+    y: Math.min(p1.y, p2.y),
+    width: Math.abs(p2.x - p1.x),
+    height: Math.abs(p2.y - p1.y),
+    color: hexToRgb(e.bg),
+  });
+  if (e.mode === 'delete') return;
+  let { x, y, w, h } = e;
+  let dataUrl = e.crop;
+  if (e.mode === 'replace' && e.dataUrl) {
+    dataUrl = e.dataUrl;
+    // Letterbox the replacement inside the frame.
+    const frame = w / h;
+    if (e.aspect > frame) {
+      const nh = w / e.aspect;
+      y += (h - nh) / 2;
+      h = nh;
+    } else {
+      const nw = h * e.aspect;
+      x += (w - nw) / 2;
+      w = nw;
+    }
+  }
+  await drawAnnotation(doc, page, g, font, { id: e.id, type: 'image', x, y, w, h, dataUrl });
 }
 
 async function drawAnnotation(
@@ -262,6 +313,7 @@ async function drawAnnotation(
     }
     case 'redact':
     case 'textedit':
+    case 'imageedit':
       break; // handled elsewhere (applyRedactions / bakeAnnotations)
   }
 }

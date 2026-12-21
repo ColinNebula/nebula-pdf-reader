@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TextLayer } from 'pdfjs-dist';
 import type { PDFDocumentProxy } from '../pdf/pdfjs';
 import { useVisible } from '../useVisible';
 import AnnotationLayer from './AnnotationLayer';
 import type { Annotation, DrawStyle, Tool } from '../types';
+import { findImages, type ImageBox } from '../pdf/imageEdit';
 
 interface Props {
   pdf: PDFDocumentProxy;
@@ -25,6 +26,7 @@ interface Props {
   onDelete: (id: string) => void;
   onToolDone: () => void;
   onTextClick: (x: number, y: number) => void; // view-space point, in edit-text mode
+  onImagePick: (box: ImageBox) => void;
 }
 
 const isCancel = (e: unknown) => (e as { name?: string })?.name === 'RenderingCancelledException';
@@ -37,6 +39,25 @@ export default function PageView(p: Props) {
   const textDivs = useRef<HTMLElement[]>([]);
   const queryRef = useRef(p.query);
   const visible = useVisible(ref);
+  const [imageBoxes, setImageBoxes] = useState<ImageBox[]>([]);
+  const imageMode = p.tool === 'editimage';
+
+  // Existing images are located only while the Edit image tool is active.
+  useEffect(() => {
+    if (!imageMode || !visible) {
+      setImageBoxes([]);
+      return;
+    }
+    let cancelled = false;
+    pdf
+      .getPage(index + 1)
+      .then(findImages)
+      .then((boxes) => !cancelled && setImageBoxes(boxes))
+      .catch(console.error);
+    return () => {
+      cancelled = true;
+    };
+  }, [imageMode, visible, pdf, index]);
 
   const applyQuery = () => {
     const q = queryRef.current.trim().toLowerCase();
@@ -132,6 +153,8 @@ export default function PageView(p: Props) {
         onEdit={p.onEdit}
         onDelete={p.onDelete}
         onToolDone={p.onToolDone}
+        imageBoxes={imageBoxes}
+        onImagePick={p.onImagePick}
       />
     </div>
   );

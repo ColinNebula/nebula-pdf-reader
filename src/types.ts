@@ -9,6 +9,7 @@ export type Tool =
   | 'text'
   | 'note'
   | 'edittext'
+  | 'editimage'
   | 'redact';
 
 // All annotation coordinates are in "view space": PDF points at scale 1,
@@ -71,6 +72,26 @@ export type Annotation =
       nth: number; // which occurrence of `original` on the page (for identical strings)
       text: string;
       bg: string; // page colour behind the text, used to cover it if it can't be removed
+    }
+  // An existing image on the page that is moved, resized, replaced or removed.
+  // (x, y, w, h) is where it should end up; (ox, oy, ow, oh) where it is now.
+  | {
+      id: string;
+      type: 'imageedit';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      ox: number;
+      oy: number;
+      ow: number;
+      oh: number;
+      index: number; // which Do/inline-image operator on the page draws it
+      mode: 'keep' | 'replace' | 'delete';
+      dataUrl: string | null; // replacement image (mode 'replace')
+      aspect: number; // replacement width / height
+      crop: string; // pixels of the original image, for previews and as a fallback
+      bg: string; // page colour behind the image, used by the preview and fallback cover
     };
 
 export type AnnotationMap = Record<number, Annotation[]>;

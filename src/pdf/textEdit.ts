@@ -115,7 +115,7 @@ export async function findTextAt(
 
 // ------------------------------------------------------------ removing text
 
-function pageContent(doc: PDFDocument, page: PDFPage): string {
+export function pageContent(doc: PDFDocument, page: PDFPage): string {
   const c = page.node.Contents();
   if (!c) return '';
   const streams = 'asArray' in c ? c.asArray().map((r) => doc.context.lookup(r)) : [c];
@@ -129,7 +129,7 @@ function pageContent(doc: PDFDocument, page: PDFPage): string {
     .join('\n');
 }
 
-const toBytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+export const toBytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
 // Strips the original text of each edit from the page content so it is truly
 // gone from the file, not just covered. Returns the ids of edits whose

@@ -70,6 +70,20 @@ Everything works on a single page or a multi-page selection (click, `Ctrl`-click
 - Select, move and resize any annotation; change its colour, stroke width or font size; delete with `Del`
 - Annotations stay editable until you save; they are drawn into the exported PDF at that point
 
+### Editing existing text
+- Choose **Edit text**, click any line of text in the PDF, type the replacement and press `Enter` (`Esc` cancels). Clear the text to delete it
+- The original text is **removed from the page content**, not just covered, so it no longer shows up in search, copy/paste or text extraction. Surrounding text does not move
+- The replacement keeps the original position, size and colour, and uses the closest standard font (Helvetica, Times or Courier, with bold/italic matched)
+- Edited text can be re-edited, moved, recoloured or resized, and every step is undoable. Typing the original text back restores it
+- If an original run can't be removed safely (for example, text drawn inside a nested form object), it is covered with a background-coloured box instead and you get a warning
+
+### Editing existing images
+- Choose **Edit image**, then click any image on the page. It is outlined and selected
+- **Move or resize** it by dragging (the aspect ratio is kept), **Replace…** it with another PNG, JPEG or other image file (it is fitted inside the original frame without stretching), or **Remove** it (`Del`)
+- Edits happen in the page content itself: the original picture is taken out of the file, including its data, not just painted over. Transparency, rotation and flips of the original placement are preserved
+- **Reset** puts the original back, and every step is undoable
+- Images drawn inside a nested form object, or merged into groups by the PDF producer, are covered and redrawn instead (with a warning), so the original picture data stays in the file underneath
+
 ### Forms
 - Detects fillable AcroForm fields (text, checkbox, dropdown, radio group, list)
 - Edit them in the **Forms** sidebar tab and apply the changes to the document
@@ -186,9 +200,11 @@ Nebula PDF processes everything locally in your browser. Files are read into mem
 
 This is an early version; being upfront about what it does not do:
 
-- **Existing text can't be edited.** You can add text, images and annotations, but not rewrite the text already inside a PDF.
+- **Text editing replaces whole lines, one run at a time.** There is no reflow or paragraph editing, only horizontal upright text can be edited, and scanned pages (images of text) can't be edited without OCR.
+- **Edited text uses standard fonts**, not the document's original (often subsetted) font, so the look can differ slightly. Characters outside Latin-1 become `?`.
+- **Image editing works on page-level images.** Images inside nested form objects, patterns or tiling can't be edited in place, and resizing is by the image's bounding box.
 - **Encrypted / password-protected PDFs are not supported** and are rejected on open.
-- **Added text uses the standard Helvetica font**, so characters outside Latin-1 (for example CJK or emoji) are replaced with `?`.
+- **Added text boxes use the standard Helvetica font**, so characters outside Latin-1 (for example CJK or emoji) are replaced with `?`.
 - **Rotating a page flattens** any annotations on it, because they are stored in the page's current orientation.
 - **Duplicated pages don't copy** annotations placed on the original.
 - **Redaction rasterizes the affected pages**: they stop having selectable text. Rebuilding the file also drops features such as bookmarks and form fields. Document metadata (title, author) is not scrubbed.
@@ -221,6 +237,10 @@ src/
 ├── pdf/
 │   ├── pdfjs.ts             # pdf.js setup, page sizes, page rasterizing
 │   ├── edit.ts              # pdf-lib operations: pages, annotations, stamps, forms, redaction
+│   ├── textEdit.ts          # Finding text under the cursor and removing it from page content
+│   ├── textEditCore.ts      # Pure content-stream tokenizer/rewriter and text-to-operator alignment
+│   ├── imageEdit.ts         # Finding images on a page; moving/replacing/removing them in page content
+│   ├── imageEditCore.ts     # Pure matrix maths and image-operator extraction
 │   └── geometry.ts          # Annotation bounds and transforms
 └── components/
     ├── Toolbar.tsx
@@ -257,7 +277,8 @@ To host under a different path, change `PROD_BASE` in `vite.config.ts` (the buil
 
 Ideas for future versions:
 
-- Editing existing text and images
+- Paragraph-level text editing with reflow, and matching the original embedded font
+- Cropping, rotating and flipping existing images
 - Support for password-protected PDFs
 - Embedded Unicode fonts for added text
 - Annotation copy on page duplicate, and rotation without flattening

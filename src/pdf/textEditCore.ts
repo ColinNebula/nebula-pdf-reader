@@ -136,8 +136,16 @@ function skipComposite(s: string, i: number): number {
   return s.length;
 }
 
-export function findShowOps(src: string): ShowToken[] {
-  const out: ShowToken[] = [];
+export interface RawOp {
+  word: string; // the operator, e.g. "Tj", "Do", "BI"
+  start: number; // start of the operator keyword (for "BI": the whole inline image up to "EI")
+  end: number; // just past the operator (for "BI": just past "EI")
+  operands: { start: number; text: string }[];
+}
+
+// Splits a content stream into its operators, each with the operands before it.
+export function scanOps(src: string): RawOp[] {
+  const out: RawOp[] = [];
   let operands: { start: number; text: string }[] = [];
   let i = 0;
   const n = src.length;
@@ -185,17 +193,56 @@ export function findShowOps(src: string): ShowToken[] {
           const e = ei.exec(src);
           i = e ? e.index + e[0].length : n;
         }
-      } else if (word === 'Tj' || word === 'TJ' || word === "'" || word === '"') {
-        const need = word === '"' ? 3 : 1;
-        if (operands.length >= need) {
-          const used = operands.slice(operands.length - need);
-          out.push({ kind: word, start: used[0].start, end: i, operands: used.map((o) => o.text) });
-        }
       }
+      out.push({ word, start: s, end: i, operands });
       operands = [];
     }
   }
   return out;
+}
+
+export function findShowOps(src: string): ShowToken[] {
+  const out: ShowToken[] = [];
+  for (const op of scanOps(src)) {
+    const w = op.word;
+    if (w !== 'Tj' && w !== 'TJ' && w !== "'" && w !== '"') continue;
+    const need = w === '"' ? 3 : 1;
+    if (op.operands.length < need) continue;
+    const used = op.operands.slice(op.operands.length - need);
+    out.push({ kind: w, start: used[0].start, end: op.end, operands: used.map((o) => o.text) });
+  }
+  return out;
+}
+
+export interface ImageToken {
+  kind: 'Do' | 'BI';
+  start: number; // first operand (Do) or the "BI" keyword
+  end: number;
+  name: string | null; // "/Im0" for Do
+}
+
+// Every operator that paints an XObject (image or form) or an inline image, in order.
+export function findImageOps(src: string): ImageToken[] {
+  const out: ImageToken[] = [];
+  for (const op of scanOps(src)) {
+    if (op.word === 'BI') out.push({ kind: 'BI', start: op.start, end: op.end, name: null });
+    else if (op.word === 'Do' && op.operands.length) {
+      const name = op.operands[op.operands.length - 1];
+      out.push({ kind: 'Do', start: name.start, end: op.end, name: name.text });
+    }
+  }
+  return out;
+}
+
+// Replaces the given ranges of `src`. Ranges must not overlap.
+export function replaceRanges(src: string, ranges: { start: number; end: number; text: string }[]): string {
+  let out = '';
+  let pos = 0;
+  for (const r of [...ranges].sort((x, y) => x.start - y.start)) {
+    out += src.slice(pos, r.start) + r.text;
+    pos = r.end;
+  }
+  return out + src.slice(pos);
 }
 
 const fmt = (n: number) => String(+n.toFixed(3));

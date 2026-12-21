@@ -35,6 +35,9 @@ import {
   ChevronDown,
   Maximize2,
   TextCursorInput,
+  ImageUp,
+  RotateCcwSquare,
+  ImageOff,
   DownloadCloud,
 } from 'lucide-react';
 import type { Annotation, DrawStyle, Tool } from '../types';
@@ -127,13 +130,16 @@ export interface ToolbarProps {
     setColor: (c: string) => void;
     setWidth: (w: number) => void;
     deleteSelected: () => void;
+    replaceImage: () => void;
+    removeImage: () => void;
+    resetImage: () => void;
   };
 }
 
 const Sep = () => <span className="sep" />;
 
 function selectedColor(a: Annotation) {
-  return a.type === 'image' || a.type === 'redact' ? null : a.color;
+  return a.type === 'image' || a.type === 'redact' || a.type === 'imageedit' ? null : a.color;
 }
 
 export default function Toolbar(p: ToolbarProps) {
@@ -202,6 +208,7 @@ export default function Toolbar(p: ToolbarProps) {
         <Btn icon={<TextCursorInput size={17} />} label="Edit text" title="Click existing text to edit or rewrite it" disabled={d} active={p.tool === 'edittext'} onClick={() => p.setTool('edittext')} />
         <Btn icon={<ScanLine size={17} />} label="Highlight text" title="Highlight the selected text" disabled={d} onClick={a.highlightSelection} />
         <Sep />
+        <Btn icon={<ImageUp size={17} />} label="Edit image" title="Click an existing image to move, resize, replace or remove it" disabled={d} active={p.tool === 'editimage'} onClick={() => p.setTool('editimage')} />
         <Btn icon={<ImageIcon size={17} />} label="Image" title="Insert an image" disabled={d} onClick={a.addImage} />
         <Btn icon={<PenLine size={17} />} label="Sign" title="Draw and place a signature" disabled={d} onClick={a.signature} />
         <Sep />
@@ -233,7 +240,15 @@ export default function Toolbar(p: ToolbarProps) {
             )}
           </>
         )}
-        {sel && (
+        {sel?.type === 'imageedit' && (
+          <>
+            <Sep />
+            <Btn icon={<ImageUp size={17} />} label="Replace…" title="Replace this image with another file" onClick={a.replaceImage} />
+            <Btn icon={<ImageOff size={17} />} label="Remove" title="Remove this image from the page (Del)" active={sel.mode === 'delete'} onClick={a.removeImage} />
+            <Btn icon={<RotateCcwSquare size={17} />} label="Reset" title="Undo all changes to this image" onClick={a.resetImage} />
+          </>
+        )}
+        {sel && sel.type !== 'imageedit' && (
           <Btn icon={<Trash2 size={17} />} label="Delete" title="Delete selected annotation (Del)" onClick={a.deleteSelected} />
         )}
         <div className="grow" />
