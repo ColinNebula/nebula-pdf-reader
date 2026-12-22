@@ -62,3 +62,20 @@ export async function rasterizePages(
   }
   return out;
 }
+
+// Renders a page to a canvas for OCR: about `dpi` dots per inch, capped so very
+// large pages don't exhaust memory. `k` is canvas pixels per PDF point.
+export async function renderPageCanvas(doc: PDFDocumentProxy, index: number, dpi = 300) {
+  const page = await doc.getPage(index + 1);
+  const base = page.getViewport({ scale: 1 });
+  const k = Math.min(dpi / 72, 5000 / Math.max(base.width, base.height));
+  const viewport = page.getViewport({ scale: k });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, viewport }).promise;
+  return { canvas, k };
+}

@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { viteStaticCopy } from 'vite-plugin-static-copy';
 
 // Served from https://<user>.github.io/nebula-pdf-reader/ in production (see `npm run deploy`).
 const PROD_BASE = '/nebula-pdf-reader/';
@@ -15,6 +16,16 @@ export default defineConfig(({ command, isPreview }) => {
   base,
   plugins: [
     react(),
+    // OCR engine files. They are served at fixed paths (/ocr/...) so tesseract.js
+    // can load them; only fetched when OCR is actually used.
+    viteStaticCopy({
+      targets: [
+        { src: 'node_modules/tesseract.js/dist/worker.min.js', dest: 'ocr', rename: { stripBase: true } },
+        { src: 'node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', dest: 'ocr', rename: { stripBase: true } },
+        { src: 'node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', dest: 'ocr', rename: { stripBase: true } },
+        { src: 'node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', dest: 'ocr/lang', rename: { stripBase: true } },
+      ],
+    }),
     VitePWA({
       disable: desktop,
       // 'prompt' so an update never reloads the page out from under unsaved edits.
@@ -43,7 +54,16 @@ export default defineConfig(({ command, isPreview }) => {
         launch_handler: { client_mode: 'focus-existing' },
       } as never,
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,mjs}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,mjs,woff}'],
+        // The OCR engine and language data are ~10 MB: cache them the first time OCR runs, not at install.
+        globIgnores: ['ocr/**'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/ocr/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'nebula-ocr', expiration: { maxEntries: 10 } },
+          },
+        ],
         // The pdf.js worker is ~1.3 MB.
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',

@@ -9,13 +9,19 @@ import {
   PDFPage,
   PDFRadioGroup,
   PDFTextField,
-  StandardFonts,
+  TextRenderingMode,
   degrees,
+  popGraphicsState,
+  pushGraphicsState,
   rgb,
+  setCharacterSqueeze,
+  setTextRenderingMode,
 } from 'pdf-lib';
-import type { Annotation, AnnotationMap } from '../types';
+import type { Annotation, AnnotationMap, OcrPageText } from '../types';
 import { removeOriginals, type TextEditAnnotation } from './textEdit';
 import { applyImageEdits, isChanged, type ImageEditAnnotation } from './imageEdit';
+import { toRuns, widthOf, wrapGlyphs, type FontPool, type FontStyle, type Glyph } from './fontPool';
+import { newFontPool } from './fontSources';
 
 const load = (bytes: Uint8Array) => PDFDocument.load(bytes, { updateMetadata: false });
 
@@ -54,26 +60,13 @@ type Geom = ReturnType<typeof pageGeom>;
 
 // ------------------------------------------------------------------ text
 
-function sanitize(font: PDFFont, text: string) {
-  const set = new Set(font.getCharacterSet());
-  return [...text.replace(/\t/g, '  ')].map((c) => (set.has(c.codePointAt(0)!) ? c : '?')).join('');
-}
+const SANS: FontStyle = { family: 'sans', bold: false, italic: false };
 
-function wrapText(text: string, font: PDFFont, size: number, maxW: number) {
-  const lines: string[] = [];
-  for (const para of text.split('\n')) {
-    let line = '';
-    for (const word of para.split(' ')) {
-      const next = line ? `${line} ${word}` : word;
-      if (!line || font.widthOfTextAtSize(next, size) <= maxW) line = next;
-      else {
-        lines.push(line);
-        line = word;
-      }
-    }
-    lines.push(line);
-  }
-  return lines;
+// "Some characters could not be drawn" message for the bundled fonts.
+function missingWarning(missing: Set<string>) {
+  const chars = [...missing];
+  const shown = chars.slice(0, 12).join(' ') + (chars.length > 12 ? ' …' : '');
+  return `${chars.length} character(s) (${shown}) have no glyph in the bundled fonts and were drawn as "?". Scripts such as CJK, Arabic, Hebrew and Thai aren't supported yet.`;
 }
 
 // Text-box layout shared with the overlay renderer (CSS line-height 1.2).
@@ -99,13 +92,30 @@ function drawViewText(
   page.drawText(text, { x: p.x, y: p.y, size, font, color, opacity, rotate: degrees(g.r + angle) });
 }
 
-// -------------------------------------------------------------- annotations
+// Draws a line of glyphs (possibly spanning several fonts) starting at the
+// baseline point (vx, vy), advancing along the text direction.
+function drawGlyphs(
+  page: PDFPage,
+  g: Geom,
+  glyphs: Glyph[],
+  vx: number,
+  vy: number,
+  size: number,
+  color: ReturnType<typeof rgb>,
+  opacity = 1,
+  angle = 0,
+) {
+  const th = (angle * Math.PI) / 180;
+  const dx = Math.cos(th);
+  const dy = -Math.sin(th);
+  let advance = 0;
+  for (const run of toRuns(glyphs)) {
+    drawViewText(page, g, run.font, run.text, vx + advance * dx, vy + advance * dy, size, color, opacity, angle);
+    advance += run.font.widthOfTextAtSize(run.text, size);
+  }
+}
 
-const FONT_NAMES = {
-  sans: [StandardFonts.Helvetica, StandardFonts.HelveticaBold, StandardFonts.HelveticaOblique, StandardFonts.HelveticaBoldOblique],
-  serif: [StandardFonts.TimesRoman, StandardFonts.TimesRomanBold, StandardFonts.TimesRomanItalic, StandardFonts.TimesRomanBoldItalic],
-  mono: [StandardFonts.Courier, StandardFonts.CourierBold, StandardFonts.CourierOblique, StandardFonts.CourierBoldOblique],
-};
+// -------------------------------------------------------------- annotations
 
 export async function bakeAnnotations(
   bytes: Uint8Array,
@@ -113,15 +123,8 @@ export async function bakeAnnotations(
   onWarn: (message: string) => void = () => {},
 ) {
   const doc = await load(bytes);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const pool = newFontPool(doc);
   const pages = doc.getPages();
-
-  const fonts = new Map<string, PDFFont>();
-  const fontFor = async (e: TextEditAnnotation) => {
-    const name = FONT_NAMES[e.family][(e.bold ? 1 : 0) + (e.italic ? 2 : 0)];
-    if (!fonts.has(name)) fonts.set(name, await doc.embedFont(name));
-    return fonts.get(name)!;
-  };
 
   // Strip the original text of edited runs from the page content first.
   const edits = new Map<number, TextEditAnnotation[]>();
@@ -159,7 +162,7 @@ export async function bakeAnnotations(
     const g = pageGeom(page);
     for (const a of list) {
       if (a.type === 'imageedit') {
-        if (!imagesDone.has(a.id) && isChanged(a)) await drawImageEditFallback(doc, page, g, font, a);
+        if (!imagesDone.has(a.id) && isChanged(a)) await drawImageEditFallback(doc, page, g, pool, a);
       } else if (a.type === 'textedit') {
         if (!removed.has(a.id)) {
           const p1 = g.toUser(a.x - 1, a.y - 1);
@@ -173,18 +176,20 @@ export async function bakeAnnotations(
           });
         }
         if (a.text.trim()) {
-          const f = await fontFor(a);
-          drawViewText(page, g, f, sanitize(f, a.text), a.ox, a.oy, a.size, hexToRgb(a.color));
+          const glyphs = await pool.resolve(a.text, { family: a.family, bold: a.bold, italic: a.italic });
+          drawGlyphs(page, g, glyphs, a.ox, a.oy, a.size, hexToRgb(a.color));
         }
-      } else await drawAnnotation(doc, page, g, font, a);
+      } else await drawAnnotation(doc, page, g, pool, a);
     }
   }
+  await pool.finalize();
+  if (pool.missing.size) onWarn(missingWarning(pool.missing));
   return doc.save();
 }
 
 // Used when an image can't be changed in its content stream: cover the old
 // spot and draw the (moved or replacement) image on top.
-async function drawImageEditFallback(doc: PDFDocument, page: PDFPage, g: Geom, font: PDFFont, e: ImageEditAnnotation) {
+async function drawImageEditFallback(doc: PDFDocument, page: PDFPage, g: Geom, pool: FontPool, e: ImageEditAnnotation) {
   const p1 = g.toUser(e.ox - 0.5, e.oy - 0.5);
   const p2 = g.toUser(e.ox + e.ow + 0.5, e.oy + e.oh + 0.5);
   page.drawRectangle({
@@ -211,14 +216,14 @@ async function drawImageEditFallback(doc: PDFDocument, page: PDFPage, g: Geom, f
       w = nw;
     }
   }
-  await drawAnnotation(doc, page, g, font, { id: e.id, type: 'image', x, y, w, h, dataUrl });
+  await drawAnnotation(doc, page, g, pool, { id: e.id, type: 'image', x, y, w, h, dataUrl });
 }
 
 async function drawAnnotation(
   doc: PDFDocument,
   page: PDFPage,
   g: Geom,
-  font: PDFFont,
+  pool: FontPool,
   a: Annotation,
 ) {
   const rectArgs = (x: number, y: number, w: number, h: number) => {
@@ -292,12 +297,12 @@ async function drawAnnotation(
       break;
     case 'text': {
       if (a.bg) page.drawRectangle({ ...rectArgs(a.x, a.y, a.w, a.h), color: hexToRgb(a.bg) });
-      const lines = wrapText(sanitize(font, a.text), font, a.size, a.w - TEXT_PAD * 2);
+      const lines = wrapGlyphs(await pool.resolve(a.text, SANS), a.size, a.w - TEXT_PAD * 2);
       const color = hexToRgb(a.color);
       lines.forEach((l, i) => {
-        if (!l) return;
+        if (!l.length) return;
         const vy = a.y + TEXT_PAD + (BASELINE + i * LINE_HEIGHT) * a.size;
-        drawViewText(page, g, font, l, a.x + TEXT_PAD, vy, a.size, color);
+        drawGlyphs(page, g, l, a.x + TEXT_PAD, vy, a.size, color);
       });
       break;
     }
@@ -422,11 +427,11 @@ export interface WatermarkOptions {
   angle: number;
 }
 
-export async function addWatermark(bytes: Uint8Array, o: WatermarkOptions) {
+export async function addWatermark(bytes: Uint8Array, o: WatermarkOptions, onWarn: (message: string) => void = () => {}) {
   const doc = await load(bytes);
-  const font = await doc.embedFont(StandardFonts.HelveticaBold);
-  const text = sanitize(font, o.text);
-  const width = font.widthOfTextAtSize(text, o.size);
+  const pool = newFontPool(doc);
+  const glyphs = await pool.resolve(o.text, { ...SANS, bold: true });
+  const width = widthOf(glyphs, o.size);
   const th = (o.angle * Math.PI) / 180;
   for (const page of doc.getPages()) {
     const g = pageGeom(page);
@@ -435,8 +440,10 @@ export async function addWatermark(bytes: Uint8Array, o: WatermarkOptions) {
     const dy = -Math.sin(th);
     const vx = g.vw / 2 - (width / 2) * dx + 0.35 * o.size * -dy;
     const vy = g.vh / 2 - (width / 2) * dy + 0.35 * o.size * dx;
-    drawViewText(page, g, font, text, vx, vy, o.size, hexToRgb(o.color), o.opacity, o.angle);
+    drawGlyphs(page, g, glyphs, vx, vy, o.size, hexToRgb(o.color), o.opacity, o.angle);
   }
+  await pool.finalize();
+  if (pool.missing.size) onWarn(missingWarning(pool.missing));
   return doc.save();
 }
 
@@ -449,22 +456,22 @@ export interface PageNumberOptions {
   start: number;
 }
 
-export async function addPageNumbers(bytes: Uint8Array, o: PageNumberOptions) {
+export async function addPageNumbers(bytes: Uint8Array, o: PageNumberOptions, onWarn: (message: string) => void = () => {}) {
   const doc = await load(bytes);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const pool = newFontPool(doc);
   const pages = doc.getPages();
   const margin = 28;
-  pages.forEach((page, i) => {
+  for (const [i, page] of pages.entries()) {
     const g = pageGeom(page);
-    const label = sanitize(
-      font,
-      o.format.replace('{n}', String(i + o.start)).replace('{total}', String(pages.length + o.start - 1)),
-    );
-    const w = font.widthOfTextAtSize(label, o.size);
+    const label = o.format.replace('{n}', String(i + o.start)).replace('{total}', String(pages.length + o.start - 1));
+    const glyphs = await pool.resolve(label, SANS);
+    const w = widthOf(glyphs, o.size);
     const vx = o.position === 'left' ? margin : o.position === 'right' ? g.vw - margin - w : (g.vw - w) / 2;
     const vy = o.vertical === 'top' ? margin + o.size : g.vh - margin;
-    drawViewText(page, g, font, label, vx, vy, o.size, hexToRgb(o.color));
-  });
+    drawGlyphs(page, g, glyphs, vx, vy, o.size, hexToRgb(o.color));
+  }
+  await pool.finalize();
+  if (pool.missing.size) onWarn(missingWarning(pool.missing));
   return doc.save();
 }
 
@@ -530,5 +537,36 @@ export async function fillFormFields(bytes: Uint8Array, values: FormValues) {
       if (value) f.select(String(value));
     }
   }
+  return doc.save();
+}
+
+// ------------------------------------------------------------------- OCR
+
+// Adds recognised text to scanned pages as an invisible layer (text render
+// mode 3), so the page looks unchanged but can be searched, selected and copied.
+// Each word is stretched horizontally to the width of its box on the scan.
+export async function addOcrText(bytes: Uint8Array, pages: Map<number, OcrPageText>, onWarn: (message: string) => void = () => {}) {
+  const doc = await load(bytes);
+  const pool = newFontPool(doc);
+  const black = rgb(0, 0, 0);
+  for (const [index, ocr] of pages) {
+    const page = doc.getPage(index);
+    const g = pageGeom(page);
+    page.pushOperators(pushGraphicsState(), setTextRenderingMode(TextRenderingMode.Invisible));
+    for (const line of ocr.lines) {
+      for (const [i, word] of line.entries()) {
+        const glyphs = await pool.resolve(word.text, SANS);
+        const natural = widthOf(glyphs, word.size);
+        if (!glyphs.length || !natural) continue;
+        // A trailing space (except at the end of a line) keeps words separated when text is copied.
+        const withSpace = i < line.length - 1 ? [...glyphs, ...(await pool.resolve(' ', SANS))] : glyphs;
+        page.pushOperators(setCharacterSqueeze(Math.min(500, Math.max(20, (word.w / natural) * 100))));
+        drawGlyphs(page, g, withSpace, word.x, word.baseline, word.size, black);
+      }
+    }
+    page.pushOperators(popGraphicsState());
+  }
+  await pool.finalize();
+  if (pool.missing.size) onWarn(missingWarning(pool.missing));
   return doc.save();
 }

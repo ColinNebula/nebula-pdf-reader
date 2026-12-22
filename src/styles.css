@@ -133,3 +133,14 @@ button.link:hover { text-decoration: underline; }
 .error-text { color: var(--danger); margin: 0 0 4px; }
 .lock-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 12px; color: var(--accent); }
 .modal-actions button.danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); border-radius: 6px; padding: 7px 14px; }
+
+/* ---- OCR dialog ---- */
+.ocr-group { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
+.ocr-group legend { color: var(--muted); padding: 0 6px; }
+.ocr-group label, .ocr-check { display: flex; align-items: center; gap: 8px; }
+.ocr-lang { justify-content: flex-start; }
+.ocr-lang .btn { margin-left: auto; padding: 2px 4px; }
+.ocr-check { margin-bottom: 4px; }
+.ocr-progress p { margin: 0 0 10px; }
+.bar { height: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.bar > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s; }

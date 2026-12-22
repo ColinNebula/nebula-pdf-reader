@@ -6,10 +6,13 @@ import Thumbnail from './components/Thumbnail';
 import FormsPanel from './components/FormsPanel';
 import { SignatureDialog, StampDialog, type StampResult } from './components/Dialogs';
 import { PasswordDialog, SecurityDialog } from './components/PasswordDialogs';
+import OcrDialog, { type OcrOptions, type OcrProgress } from './components/OcrDialog';
+import { BUNDLED_LANGUAGES, OcrEngine, addCustomLanguage, listCustomLanguages, removeCustomLanguage, type OcrLanguage } from './pdf/ocr';
 import { IncorrectPassword, PasswordRequired, encryptBytes, openPdf, type OpenedPdf } from './pdf/security';
 import { useHistory, type Snapshot } from './state/useHistory';
-import { openPdfjs, rasterizePages, readPageSizes, type PDFDocumentProxy, type PageSize } from './pdf/pdfjs';
+import { openPdfjs, rasterizePages, readPageSizes, renderPageCanvas, type PDFDocumentProxy, type PageSize } from './pdf/pdfjs';
 import {
+  addOcrText,
   addPageNumbers,
   addWatermark,
   bakeAnnotations,
@@ -29,7 +32,7 @@ import { newId } from './pdf/geometry';
 import { findTextAt, type TextEditAnnotation } from './pdf/textEdit';
 import type { ImageBox, ImageEditAnnotation } from './pdf/imageEdit';
 import { useLaunchFiles, usePwa } from './pwa';
-import type { Annotation, AnnotationMap, Selection, Tool } from './types';
+import type { Annotation, AnnotationMap, OcrPageText, Selection, Tool } from './types';
 
 interface LoadedPdf {
   doc: PDFDocumentProxy;
@@ -149,7 +152,12 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<number[]>([]);
   const [hitIndex, setHitIndex] = useState(0);
-  const [dialog, setDialog] = useState<'stamp' | 'signature' | 'security' | null>(null);
+  const [dialog, setDialog] = useState<'stamp' | 'signature' | 'security' | 'ocr' | null>(null);
+  const [ocrLanguages, setOcrLanguages] = useState<OcrLanguage[]>(BUNDLED_LANGUAGES);
+  const [ocrRun, setOcrRun] = useState<OcrProgress | null>(null);
+  const ocrCancelled = useRef(false);
+  const ocrEngine = useRef<OcrEngine | null>(null);
+  const ocrAbort = useRef<(() => void) | null>(null);
   // Password asked of the user for an encrypted PDF; resolves to null if they cancel.
   const [passwordAsk, setPasswordAsk] = useState<{ name: string; wrong: boolean; resolve: (pw: string | null) => void } | null>(null);
   // Password applied to downloaded copies (null = save unencrypted).
@@ -600,13 +608,97 @@ export default function App() {
       download(out, fileName.replace(/\.pdf$/i, '') + `-pages-${t[0] + 1}${t.length > 1 ? `-${t[t.length - 1] + 1}` : ''}.pdf`);
     });
 
+  // ----------------------------------------------------------------- OCR
+
+  const openOcr = async () => {
+    setDialog('ocr');
+    setOcrLanguages([...BUNDLED_LANGUAGES, ...(await listCustomLanguages())]);
+  };
+
+  const addOcrLanguage = async (f: File) => {
+    try {
+      const lang = await addCustomLanguage(f);
+      setOcrLanguages([...BUNDLED_LANGUAGES, ...(await listCustomLanguages())]);
+      say(`Added ${lang.label} OCR data.`);
+    } catch (e) {
+      say(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const removeOcrLanguage = async (code: string) => {
+    await removeCustomLanguage(code);
+    setOcrLanguages([...BUNDLED_LANGUAGES, ...(await listCustomLanguages())]);
+  };
+
+  const pageHasText = async (doc: PDFDocumentProxy, i: number) => {
+    const tc = await (await doc.getPage(i + 1)).getTextContent();
+    return tc.items.some((it) => 'str' in it && it.str.trim().length > 0);
+  };
+
+  // Recognizes the chosen pages, then adds the text to the PDF as one undoable step.
+  const runOcr = async (opts: OcrOptions) => {
+    if (!pdf || !present) return;
+    const langs = ocrLanguages.filter((l) => opts.languages.includes(l.code));
+    ocrCancelled.current = false;
+    const results = new Map<number, OcrPageText>();
+    let skipped = 0;
+    // Cancelling kills the worker, which would leave a pending recognition hanging; race every step against this.
+    const aborted = new Promise<never>((_, reject) => {
+      ocrAbort.current = () => reject(new Error('cancelled'));
+    });
+    aborted.catch(() => {});
+    const guard = <T,>(p: Promise<T>) => Promise.race([p, aborted]);
+    try {
+      setOcrRun({ status: 'loading the OCR engine…', fraction: 0, page: 1, total: opts.pages.length });
+      const engine = await guard(OcrEngine.create(langs, (status, fraction) => setOcrRun((r) => r && { ...r, status, fraction })));
+      ocrEngine.current = engine;
+      for (const [n, i] of opts.pages.entries()) {
+        if (ocrCancelled.current) break;
+        setOcrRun((r) => r && { ...r, page: n + 1, status: 'preparing the page…', fraction: 0 });
+        if (opts.skipText && (await guard(pageHasText(pdf.doc, i)))) {
+          skipped++;
+          continue;
+        }
+        const { canvas, k } = await guard(renderPageCanvas(pdf.doc, i));
+        if (ocrCancelled.current) break;
+        const text = await guard(engine.recognize(canvas, k));
+        if (text.lines.length) results.set(i, text);
+      }
+      if (ocrCancelled.current) return say('OCR cancelled.');
+      if (!results.size) return say(skipped ? `All ${skipped} page(s) already contain text.` : 'No text was recognised on the chosen pages.');
+      setOcrRun((r) => r && { ...r, status: 'adding the text to the PDF…', fraction: 1 });
+      hist.commit({ bytes: await addOcrText(present.bytes, results, say), annotations });
+      say(`Added searchable text to ${results.size} page(s)${skipped ? `; ${skipped} already had text` : ''}.`);
+    } catch (e) {
+      if (ocrCancelled.current) say('OCR cancelled.');
+      else {
+        console.error(e);
+        say(`OCR failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    } finally {
+      await ocrEngine.current?.terminate().catch(() => {});
+      ocrEngine.current = null;
+      ocrAbort.current = null;
+      setOcrRun(null);
+      setDialog(null);
+    }
+  };
+
+  const closeOcr = () => {
+    if (ocrRun) {
+      ocrCancelled.current = true;
+      ocrAbort.current?.();
+      ocrEngine.current?.terminate().catch(() => {});
+    } else setDialog(null);
+  };
+
   // ------------------------------------------------------------ stamping
 
   const stamp = (r: StampResult) => {
     setDialog(null);
     return run('Applying…', async () => {
       if (!present) return;
-      const out = r.kind === 'watermark' ? await addWatermark(present.bytes, r.options) : await addPageNumbers(present.bytes, r.options);
+      const out = r.kind === 'watermark' ? await addWatermark(present.bytes, r.options, say) : await addPageNumbers(present.bytes, r.options, say);
       hist.commit({ bytes: out, annotations });
     });
   };
@@ -836,6 +928,7 @@ export default function App() {
         applyRedactions,
         stamp: () => setDialog('stamp'),
         security: () => setDialog('security'),
+        ocr: openOcr,
         setColor,
         setWidth,
         deleteSelected: deleteSelectedAnnotation,
@@ -1023,6 +1116,19 @@ export default function App() {
         </footer>
       )}
       {dialog === 'stamp' && <StampDialog onClose={() => setDialog(null)} onApply={stamp} />}
+      {dialog === 'ocr' && (
+        <OcrDialog
+          pageCount={pageTotal}
+          current={current}
+          selected={[...pageSel].sort((a, b) => a - b)}
+          languages={ocrLanguages}
+          progress={ocrRun}
+          onAddLanguage={addOcrLanguage}
+          onRemoveLanguage={removeOcrLanguage}
+          onStart={runOcr}
+          onClose={closeOcr}
+        />
+      )}
       {dialog === 'security' && (
         <SecurityDialog
           active={!!exportPassword}

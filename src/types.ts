@@ -115,3 +115,17 @@ export interface Selection {
 }
 
 export const NOTE_BG = '#fff3a3';
+
+// Text recognised by OCR, in view space (PDF points at scale 1, origin top-left
+// of the page as displayed). One array of words per text line.
+export interface OcrWord {
+  text: string;
+  x: number; // left edge
+  w: number; // width of the word's box
+  baseline: number; // y of the text baseline
+  size: number; // font size
+}
+
+export interface OcrPageText {
+  lines: OcrWord[][];
+}

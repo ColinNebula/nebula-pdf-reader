@@ -39,6 +39,7 @@ import {
   RotateCcwSquare,
   ImageOff,
   Lock,
+  ScanText,
   DownloadCloud,
 } from 'lucide-react';
 import type { Annotation, DrawStyle, Tool } from '../types';
@@ -135,6 +136,7 @@ export interface ToolbarProps {
     replaceImage: () => void;
     removeImage: () => void;
     security: () => void;
+    ocr: () => void;
     resetImage: () => void;
   };
 }
@@ -178,6 +180,7 @@ export default function Toolbar(p: ToolbarProps) {
         <Btn icon={<Scissors size={17} />} label="Extract" title="Save selected pages as a new PDF" disabled={d} onClick={a.extract} />
         <Btn icon={<FilePlus2 size={17} />} label="Merge" title="Append another PDF" disabled={d} onClick={a.merge} />
         <Sep />
+        <Btn icon={<ScanText size={17} />} label="OCR" title="Recognize text in scanned pages" disabled={d} onClick={a.ocr} />
         <Btn icon={<Lock size={17} />} label="Password" title="Set or remove a password for saved copies" disabled={d} active={p.protectedDoc} onClick={a.security} />
         <Btn icon={<Stamp size={17} />} label="Stamp" title="Watermark / page numbers" disabled={d} onClick={a.stamp} />
         <div className="grow" />

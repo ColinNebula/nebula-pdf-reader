@@ -84,6 +84,13 @@ Everything works on a single page or a multi-page selection (click, `Ctrl`-click
 - **Reset** puts the original back, and every step is undoable
 - Images drawn inside a nested form object, or merged into groups by the PDF producer, are covered and redrawn instead (with a warning), so the original picture data stays in the file underneath
 
+### OCR for scanned documents
+- **OCR** in the toolbar recognizes the text on scanned pages (images of text) and adds it as an **invisible layer** under the page, so the page looks exactly the same but can be **searched, selected and copied**
+- Run it on this page, the selected pages, or the whole document. Pages that already contain text are skipped by default, and a progress bar with **Cancel** shows how far it is
+- Recognition uses [Tesseract](https://github.com/tesseract-ocr/tesseract) (via tesseract.js) and runs **entirely on your device**: nothing is uploaded. English is built in; the engine and model (about 10 MB) load the first time you use OCR and are cached afterwards
+- **More languages:** add a Tesseract language file (for example `deu.traineddata` from the [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) project) with **Add language file…**. It is stored in this browser and can be combined with English or removed again
+- Each recognized word is placed and stretched to match its position on the scan, and words with very low confidence are dropped so misreads don't clutter search. The result is one undoable step
+
 ### Password-protected PDFs
 - Opening an encrypted PDF asks for its password. A wrong password shows an inline error and lets you retry; cancelling leaves the current document untouched
 - Supported encryption: AES-256, AES-128 and RC4 (128 and 40-bit), opened with either the user or the owner password. Merging a protected PDF prompts for its password too
@@ -99,6 +106,11 @@ Everything works on a single page or a multi-page selection (click, `Ctrl`-click
 - Mark areas for redaction, review them, then **Apply**
 - Redaction is **permanent**: affected pages are rasterized with the marked areas blacked out, then the file is rebuilt from scratch so the original text and graphics do not linger as hidden objects
 - Unapplied marks are never exported silently — saving asks whether to apply them first
+
+### International text
+- Text boxes, sticky notes, edited text, watermarks and page numbers can contain **Latin Extended (Czech, Polish, Turkish, …), Greek, Cyrillic and Vietnamese** as well as Western European text, mixed freely in one string
+- Plain Latin-1 text keeps using the PDF's built-in Helvetica, Times and Courier, so ordinary files stay small. Only when a character needs it does the text switch to embedded **Noto Sans / Serif / Sans Mono** (regular, bold, italic and bold-italic where Noto provides them), loaded on demand and embedded with correct copy/paste and search text
+- Characters that no bundled font covers (for example Chinese, Japanese, Korean, Arabic, Hebrew, Thai or emoji) are drawn as `?`, and you get a warning listing them when the file is saved
 
 ### Stamping
 - **Watermark**: custom text, size, angle, colour and opacity, applied to every page
@@ -207,11 +219,11 @@ Nebula PDF processes everything locally in your browser. Files are read into mem
 
 This is an early version; being upfront about what it does not do:
 
-- **Text editing replaces whole lines, one run at a time.** There is no reflow or paragraph editing, only horizontal upright text can be edited, and scanned pages (images of text) can't be edited without OCR.
-- **Edited text uses standard fonts**, not the document's original (often subsetted) font, so the look can differ slightly. Characters outside Latin-1 become `?`.
+- **Text editing replaces whole lines, one run at a time.** There is no reflow or paragraph editing, only horizontal upright text can be edited, and scanned pages (images of text) must be run through OCR first. OCR text is an invisible search layer, so it can't be edited with the Edit text tool.
+- **Edited text uses standard or Noto fonts**, not the document's original (often subsetted) font, so the look can differ slightly.
 - **Image editing works on page-level images.** Images inside nested form objects, patterns or tiling can't be edited in place, and resizing is by the image's bounding box.
 - **Certificate-based (public-key) encryption isn't supported**, only password-based encryption. A forgotten password can't be recovered, and a re-saved file is always AES-256 even if the original used an older cipher.
-- **Added text boxes use the standard Helvetica font**, so characters outside Latin-1 (for example CJK or emoji) are replaced with `?`.
+- **Some scripts aren't covered:** added text supports Latin, Greek, Cyrillic and Vietnamese. Chinese, Japanese, Korean, Arabic, Hebrew, Thai, Devanagari and emoji need fonts that are too large to bundle, so those characters become `?`. Complex-script shaping (ligatures, right-to-left) is not performed.
 - **Rotating a page flattens** any annotations on it, because they are stored in the page's current orientation.
 - **Duplicated pages don't copy** annotations placed on the original.
 - **Redaction rasterizes the affected pages**: they stop having selectable text. Rebuilding the file also drops features such as bookmarks and form fields. Document metadata (title, author) is not scrubbed.
@@ -225,6 +237,8 @@ This is an early version; being upfront about what it does not do:
 - [pdf.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist`) for rendering, text layer and search
 - [pdf-lib](https://pdf-lib.js.org/) for editing and exporting, via the maintained [`@cantoo/pdf-lib`](https://github.com/cantoo-scribe/pdf-lib) fork, which adds encrypted-PDF support (installed under the `pdf-lib` name)
 - [lucide-react](https://lucide.dev/) for icons
+- [tesseract.js](https://github.com/naptha/tesseract.js) (Tesseract compiled to WebAssembly) for OCR
+- [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) and the [Fontsource](https://fontsource.org/) Noto packages for embedded Unicode fonts
 - [Electron](https://www.electronjs.org/) + [electron-builder](https://www.electron.build/) for the desktop app
 
 ## Project structure
@@ -248,7 +262,10 @@ src/
 │   ├── textEditCore.ts      # Pure content-stream tokenizer/rewriter and text-to-operator alignment
 │   ├── imageEdit.ts         # Finding images on a page; moving/replacing/removing them in page content
 │   ├── imageEditCore.ts     # Pure matrix maths and image-operator extraction
+│   ├── ocr.ts               # OCR engine wrapper (tesseract.js), language files, result conversion
 │   ├── security.ts          # Decrypting on open (password prompts) and AES-256 encryption on save
+│   ├── fontPool.ts          # Picks standard or embedded Noto fonts per character; measuring and wrapping
+│   ├── fontSources.ts       # Lazy loading of the bundled font files
 │   └── geometry.ts          # Annotation bounds and transforms
 └── components/
     ├── Toolbar.tsx
@@ -257,7 +274,8 @@ src/
     ├── Thumbnail.tsx
     ├── FormsPanel.tsx
     ├── Dialogs.tsx          # Watermark / page numbers and signature dialogs
-    └── PasswordDialogs.tsx  # Open-password prompt and password-protection settings
+    ├── PasswordDialogs.tsx  # Open-password prompt and password-protection settings
+    └── OcrDialog.tsx        # OCR options and progress
 ```
 
 Annotations are kept in "view space" (PDF points, origin top-left of the page as displayed) and converted to PDF coordinates, including page rotation, only when exporting.
@@ -288,7 +306,7 @@ Ideas for future versions:
 
 - Paragraph-level text editing with reflow, and matching the original embedded font
 - Cropping, rotating and flipping existing images
-- Embedded Unicode fonts for added text
+- Fonts for CJK, Arabic, Hebrew and Thai (for example by letting you load your own font file)
 - Annotation copy on page duplicate, and rotation without flattening
 - Choosing where merged pages are inserted
 - Bookmarks / outline navigation
@@ -315,6 +333,14 @@ Starring the repository and sharing the app helps just as much. Thank you!
 **Colin Nebula** — Developer
 
 - GitHub: [@ColinNebula](https://github.com/ColinNebula)
+
+## Third-party software
+
+OCR uses [Tesseract](https://github.com/tesseract-ocr/tesseract), [tesseract.js](https://github.com/naptha/tesseract.js) and the English model from [tessdata](https://github.com/tesseract-ocr/tessdata), all under the Apache License 2.0.
+
+## Third-party fonts
+
+The bundled Noto Sans, Noto Serif and Noto Sans Mono fonts are © Google and the Noto Project Authors, distributed through [Fontsource](https://fontsource.org/) under the [SIL Open Font License 1.1](https://openfontlicense.org/).
 
 ## License
 
