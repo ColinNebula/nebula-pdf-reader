@@ -144,3 +144,29 @@ button.link:hover { text-decoration: underline; }
 .ocr-progress p { margin: 0 0 10px; }
 .bar { height: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s; }
+
+/* ---- tools panel (accordion) ---- */
+.tools-panel { width: 264px; flex: none; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 6px 8px 16px; display: flex; flex-direction: column; gap: 4px; }
+.acc { border: 1px solid transparent; border-radius: 8px; }
+.acc.open { background: rgba(139, 123, 255, 0.05); border-color: var(--line); }
+.acc h2 { margin: 0; font-size: inherit; font-weight: inherit; }
+.acc-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: transparent; border: none; border-radius: 8px; color: var(--text); font-weight: 600; text-align: left; }
+.acc-head:hover { background: var(--panel-2); }
+.acc-head:focus-visible, .tool-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.acc-head svg:first-child { color: var(--accent); }
+.acc-head .chev { margin-left: auto; color: var(--muted); transition: transform 0.2s; }
+.acc.open .chev { transform: rotate(90deg); }
+/* Animate the height with the 0fr -> 1fr grid trick; hidden content is also removed from tab order. */
+.acc-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.22s ease; }
+.acc.open .acc-body { grid-template-rows: 1fr; }
+.acc-inner { overflow: hidden; min-height: 0; visibility: hidden; transition: visibility 0.22s; }
+.acc.open .acc-inner { visibility: visible; }
+.tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 2px 6px 8px; }
+.tool-btn { display: flex; align-items: center; gap: 6px; padding: 6px 7px; font-size: 12px; min-width: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; text-align: left; }
+.tool-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-btn svg { flex: none; }
+.tool-btn:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
+.tool-btn.active { background: var(--accent); color: #fff; }
+.toolbar .row.context { padding-top: 2px; border-top: 1px solid var(--line); }
+@media (prefers-reduced-motion: reduce) { .acc-body, .acc-inner, .chev { transition: none; } }
+@media (max-width: 900px) { .tools-panel { width: 168px; } .tool-grid { grid-template-columns: 1fr; } }

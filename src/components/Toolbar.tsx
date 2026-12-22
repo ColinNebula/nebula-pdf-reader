@@ -1,46 +1,21 @@
 import type { ReactNode } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpRight,
-  Circle,
-  Copy,
+  ChevronDown,
+  ChevronUp,
   Download,
-  EyeOff,
-  FilePlus,
-  FilePlus2,
+  DownloadCloud,
   FolderOpen,
-  Highlighter,
-  Image as ImageIcon,
-  Minus,
-  MousePointer2,
-  Pencil,
-  PenLine,
+  ImageOff,
+  ImageUp,
+  Maximize2,
+  PanelLeft,
   Redo2,
-  RotateCcw,
-  RotateCw,
-  ScanLine,
-  Scissors,
+  RotateCcwSquare,
   Search,
-  ShieldCheck,
-  Square,
-  StickyNote,
-  Stamp,
   Trash2,
-  Type,
   Undo2,
   ZoomIn,
   ZoomOut,
-  ChevronUp,
-  ChevronDown,
-  Maximize2,
-  TextCursorInput,
-  ImageUp,
-  RotateCcwSquare,
-  ImageOff,
-  Lock,
-  ScanText,
-  DownloadCloud,
 } from 'lucide-react';
 import type { Annotation, DrawStyle, Tool } from '../types';
 
@@ -76,18 +51,6 @@ export function Btn({
   );
 }
 
-const TOOLS: { tool: Tool; icon: ReactNode; title: string }[] = [
-  { tool: 'cursor', icon: <MousePointer2 size={17} />, title: 'Select / move (Esc)' },
-  { tool: 'highlight', icon: <Highlighter size={17} />, title: 'Highlight area' },
-  { tool: 'draw', icon: <Pencil size={17} />, title: 'Freehand draw' },
-  { tool: 'rect', icon: <Square size={17} />, title: 'Rectangle' },
-  { tool: 'ellipse', icon: <Circle size={17} />, title: 'Ellipse' },
-  { tool: 'line', icon: <Minus size={17} />, title: 'Line' },
-  { tool: 'arrow', icon: <ArrowUpRight size={17} />, title: 'Arrow' },
-  { tool: 'text', icon: <Type size={17} />, title: 'Text box' },
-  { tool: 'note', icon: <StickyNote size={17} />, title: 'Sticky note' },
-];
-
 export interface ToolbarProps {
   hasDoc: boolean;
   tool: Tool;
@@ -110,6 +73,8 @@ export interface ToolbarProps {
   searchRef: React.RefObject<HTMLInputElement | null>;
   canInstall: boolean;
   protectedDoc: boolean;
+  toolsOpen: boolean;
+  onToggleTools: () => void;
   onInstall: () => void;
   actions: {
     open: () => void;
@@ -147,6 +112,9 @@ function selectedColor(a: Annotation) {
   return a.type === 'image' || a.type === 'redact' || a.type === 'imageedit' ? null : a.color;
 }
 
+// Top bar: file actions, undo/redo, search and zoom. The editing tools live in the
+// collapsible panel on the left (ToolsPanel); this bar also shows a second row of
+// options for whatever is selected or being drawn.
 export default function Toolbar(p: ToolbarProps) {
   const a = p.actions;
   const d = !p.hasDoc;
@@ -156,10 +124,17 @@ export default function Toolbar(p: ToolbarProps) {
   const isText = sel ? sel.type === 'text' || sel.type === 'textedit' : p.tool === 'text' || p.tool === 'note';
   const isHighlight = sel ? sel.type === 'highlight' : p.tool === 'highlight';
   const size = sel ? (sel.type === 'text' || sel.type === 'textedit' ? sel.size : 'width' in sel ? sel.width : p.style.width) : isText ? p.style.fontSize : p.style.width;
+  const hasContext = showProps || !!sel || p.pageSelectionSize > 1;
 
   return (
     <header className="toolbar">
       <div className="row">
+        <Btn
+          icon={<PanelLeft size={17} />}
+          title={p.toolsOpen ? 'Hide the tools panel' : 'Show the tools panel'}
+          active={p.toolsOpen}
+          onClick={p.onToggleTools}
+        />
         <div className="brand">
           <img className="logo" src={`${import.meta.env.BASE_URL}nebula-pdf.png`} alt="" />
           Nebula PDF
@@ -169,20 +144,6 @@ export default function Toolbar(p: ToolbarProps) {
         <Sep />
         <Btn icon={<Undo2 size={17} />} title="Undo (Ctrl+Z)" disabled={!p.canUndo} onClick={a.undo} />
         <Btn icon={<Redo2 size={17} />} title="Redo (Ctrl+Y)" disabled={!p.canRedo} onClick={a.redo} />
-        <Sep />
-        <Btn icon={<RotateCcw size={17} />} title="Rotate page left" disabled={d} onClick={() => a.rotate(-90)} />
-        <Btn icon={<RotateCw size={17} />} title="Rotate page right" disabled={d} onClick={() => a.rotate(90)} />
-        <Btn icon={<Trash2 size={17} />} title="Delete page(s)" disabled={d} onClick={a.remove} />
-        <Btn icon={<Copy size={17} />} title="Duplicate page(s)" disabled={d} onClick={a.duplicate} />
-        <Btn icon={<FilePlus size={17} />} title="Insert blank page after" disabled={d} onClick={a.blank} />
-        <Btn icon={<ArrowUp size={17} />} title="Move page(s) up" disabled={d || !p.canMoveUp} onClick={() => a.move(-1)} />
-        <Btn icon={<ArrowDown size={17} />} title="Move page(s) down" disabled={d || !p.canMoveDown} onClick={() => a.move(1)} />
-        <Btn icon={<Scissors size={17} />} label="Extract" title="Save selected pages as a new PDF" disabled={d} onClick={a.extract} />
-        <Btn icon={<FilePlus2 size={17} />} label="Merge" title="Append another PDF" disabled={d} onClick={a.merge} />
-        <Sep />
-        <Btn icon={<ScanText size={17} />} label="OCR" title="Recognize text in scanned pages" disabled={d} onClick={a.ocr} />
-        <Btn icon={<Lock size={17} />} label="Password" title="Set or remove a password for saved copies" disabled={d} active={p.protectedDoc} onClick={a.security} />
-        <Btn icon={<Stamp size={17} />} label="Stamp" title="Watermark / page numbers" disabled={d} onClick={a.stamp} />
         <div className="grow" />
         <div className="search">
           <Search size={15} />
@@ -208,59 +169,41 @@ export default function Toolbar(p: ToolbarProps) {
         <Btn icon={<Maximize2 size={16} />} title="Fit to width" disabled={d} onClick={a.fit} />
         {p.canInstall && <Btn icon={<DownloadCloud size={17} />} label="Install" title="Install Nebula PDF as an app" onClick={p.onInstall} />}
       </div>
-      <div className="row">
-        {TOOLS.map((t) => (
-          <Btn key={t.tool} icon={t.icon} title={t.title} disabled={d} active={p.tool === t.tool} onClick={() => p.setTool(t.tool)} />
-        ))}
-        <Btn icon={<TextCursorInput size={17} />} label="Edit text" title="Click existing text to edit or rewrite it" disabled={d} active={p.tool === 'edittext'} onClick={() => p.setTool('edittext')} />
-        <Btn icon={<ScanLine size={17} />} label="Highlight text" title="Highlight the selected text" disabled={d} onClick={a.highlightSelection} />
-        <Sep />
-        <Btn icon={<ImageUp size={17} />} label="Edit image" title="Click an existing image to move, resize, replace or remove it" disabled={d} active={p.tool === 'editimage'} onClick={() => p.setTool('editimage')} />
-        <Btn icon={<ImageIcon size={17} />} label="Image" title="Insert an image" disabled={d} onClick={a.addImage} />
-        <Btn icon={<PenLine size={17} />} label="Sign" title="Draw and place a signature" disabled={d} onClick={a.signature} />
-        <Sep />
-        <Btn icon={<EyeOff size={17} />} label="Redact" title="Mark an area for redaction" disabled={d} active={p.tool === 'redact'} onClick={() => p.setTool('redact')} />
-        <Btn
-          icon={<ShieldCheck size={17} />}
-          label={p.redactCount ? `Apply ${p.redactCount}` : 'Apply'}
-          title="Permanently remove the content under redaction boxes"
-          disabled={d || !p.redactCount}
-          onClick={a.applyRedactions}
-        />
-        {showProps && (
-          <>
-            <Sep />
-            <label className="prop" title={isHighlight ? 'Highlight color' : 'Color'}>
-              <input type="color" value={color} onChange={(e) => a.setColor(e.target.value)} />
-            </label>
-            {!isHighlight && (
-              <label className="prop">
-                <span>{isText ? 'Size' : 'Width'}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={isText ? 96 : 24}
-                  value={size}
-                  onChange={(e) => a.setWidth(Math.max(1, +e.target.value || 1))}
-                />
+      {hasContext && (
+        <div className="row context">
+          {showProps && (
+            <>
+              <label className="prop" title={isHighlight ? 'Highlight color' : 'Color'}>
+                <input type="color" value={color} onChange={(e) => a.setColor(e.target.value)} />
               </label>
-            )}
-          </>
-        )}
-        {sel?.type === 'imageedit' && (
-          <>
-            <Sep />
-            <Btn icon={<ImageUp size={17} />} label="Replace…" title="Replace this image with another file" onClick={a.replaceImage} />
-            <Btn icon={<ImageOff size={17} />} label="Remove" title="Remove this image from the page (Del)" active={sel.mode === 'delete'} onClick={a.removeImage} />
-            <Btn icon={<RotateCcwSquare size={17} />} label="Reset" title="Undo all changes to this image" onClick={a.resetImage} />
-          </>
-        )}
-        {sel && sel.type !== 'imageedit' && (
-          <Btn icon={<Trash2 size={17} />} label="Delete" title="Delete selected annotation (Del)" onClick={a.deleteSelected} />
-        )}
-        <div className="grow" />
-        {p.pageSelectionSize > 1 && <small className="muted">{p.pageSelectionSize} pages selected</small>}
-      </div>
+              {!isHighlight && (
+                <label className="prop">
+                  <span>{isText ? 'Size' : 'Width'}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={isText ? 96 : 24}
+                    value={size}
+                    onChange={(e) => a.setWidth(Math.max(1, +e.target.value || 1))}
+                  />
+                </label>
+              )}
+            </>
+          )}
+          {sel?.type === 'imageedit' && (
+            <>
+              <Btn icon={<ImageUp size={17} />} label="Replace…" title="Replace this image with another file" onClick={a.replaceImage} />
+              <Btn icon={<ImageOff size={17} />} label="Remove" title="Remove this image from the page (Del)" active={sel.mode === 'delete'} onClick={a.removeImage} />
+              <Btn icon={<RotateCcwSquare size={17} />} label="Reset" title="Undo all changes to this image" onClick={a.resetImage} />
+            </>
+          )}
+          {sel && sel.type !== 'imageedit' && (
+            <Btn icon={<Trash2 size={17} />} label="Delete" title="Delete selected annotation (Del)" onClick={a.deleteSelected} />
+          )}
+          <div className="grow" />
+          {p.pageSelectionSize > 1 && <small className="muted">{p.pageSelectionSize} pages selected</small>}
+        </div>
+      )}
     </header>
   );
 }

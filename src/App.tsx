@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, FormInput, LayoutGrid, Loader2, Upload, DownloadCloud } from 'lucide-react';
-import Toolbar from './components/Toolbar';
+import Toolbar, { type ToolbarProps } from './components/Toolbar';
+import ToolsPanel from './components/ToolsPanel';
 import PageView from './components/PageView';
 import Thumbnail from './components/Thumbnail';
 import FormsPanel from './components/FormsPanel';
@@ -152,6 +153,22 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<number[]>([]);
   const [hitIndex, setHitIndex] = useState(0);
+  // The accordion tools panel on the left; open by default on wide windows.
+  const [toolsOpen, setToolsOpen] = useState(() => {
+    try {
+      const v = localStorage.getItem('nebula.toolsPanel');
+      return v === null ? window.innerWidth >= 1000 : v === '1';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('nebula.toolsPanel', toolsOpen ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+  }, [toolsOpen]);
   const [dialog, setDialog] = useState<'stamp' | 'signature' | 'security' | 'ocr' | null>(null);
   const [ocrLanguages, setOcrLanguages] = useState<OcrLanguage[]>(BUNDLED_LANGUAGES);
   const [ocrRun, setOcrRun] = useState<OcrProgress | null>(null);
@@ -226,11 +243,38 @@ export default function App() {
     };
   }, [bytes, say]);
 
+  // While the zoom is "fit to width" it follows the viewer's width (panel toggles, window resizes);
+  // zooming by hand turns that off until the next fit.
+  const autoFit = useRef(true);
   const fitWidth = useCallback(() => {
     const v = viewerRef.current;
     if (!v || !pdf) return;
+    autoFit.current = true;
     setScale(clampScale((v.clientWidth - 64) / pdf.sizes[0].w));
   }, [pdf]);
+  const zoomBy = useCallback((factor: number) => {
+    autoFit.current = false;
+    setScale((s) => clampScale(s * factor));
+  }, []);
+
+  // Re-fit after the tools panel opens or closes (the viewer's width changes).
+  useEffect(() => {
+    const t = window.setTimeout(() => autoFit.current && fitWidth(), 60);
+    return () => window.clearTimeout(t);
+  }, [toolsOpen, fitWidth]);
+
+  useEffect(() => {
+    let timer = 0;
+    const refit = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => autoFit.current && fitWidth(), 120);
+    };
+    window.addEventListener('resize', refit);
+    return () => {
+      window.removeEventListener('resize', refit);
+      window.clearTimeout(timer);
+    };
+  }, [fitWidth]);
 
   useEffect(() => {
     if (pdf && fitNext.current) {
@@ -265,7 +309,7 @@ export default function App() {
     const wheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      setScale((s) => clampScale(s * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
     };
     v.addEventListener('wheel', wheel, { passive: false });
     return () => v.removeEventListener('wheel', wheel);
@@ -860,10 +904,10 @@ export default function App() {
         searchRef.current?.focus();
       } else if (mod && (k === '=' || k === '+')) {
         e.preventDefault();
-        setScale((s) => clampScale(s * 1.2));
+        zoomBy(1.2);
       } else if (mod && k === '-') {
         e.preventDefault();
-        setScale((s) => clampScale(s / 1.2));
+        zoomBy(1 / 1.2);
       } else if (!typing && mod && k === 'z') {
         e.preventDefault();
         e.shiftKey ? latest.current.hist.redo() : latest.current.hist.undo();
@@ -884,60 +928,60 @@ export default function App() {
   // --------------------------------------------------------------- render
 
   const t = pageSel.size ? [...pageSel].sort((a, b) => a - b) : [current];
-  const toolbar = (
-    <Toolbar
-      hasDoc={!!pdf}
-      tool={tool}
-      setTool={setTool}
-      canUndo={hist.canUndo}
-      canRedo={hist.canRedo}
-      scale={scale}
-      query={query}
-      setQuery={setQuery}
-      hitCount={hits.length}
-      hitIndex={hitIndex}
-      stepHit={stepHit}
-      selected={selected}
-      toolColor={drawStyle.color}
-      style={drawStyle}
-      redactCount={redactCount}
-      pageSelectionSize={pageSel.size}
-      canMoveUp={t[0] > 0}
-      canMoveDown={t[t.length - 1] < pageTotal - 1}
-      searchRef={searchRef}
-      protectedDoc={!!exportPassword}
-      canInstall={pwa.canInstall}
-      onInstall={pwa.install}
-      actions={{
-        open: () => openInput.current?.click(),
-        save,
-        merge: () => mergeInput.current?.click(),
-        undo: hist.undo,
-        redo: hist.redo,
-        zoom: (d) => setScale((s) => clampScale(s * (d > 0 ? 1.2 : 1 / 1.2))),
-        fit: fitWidth,
-        rotate,
-        remove: removePages,
-        duplicate,
-        blank: addBlank,
-        move: moveBy,
-        extract,
-        highlightSelection,
-        addImage: () => imageInput.current?.click(),
-        signature: () => setDialog('signature'),
-        applyRedactions,
-        stamp: () => setDialog('stamp'),
-        security: () => setDialog('security'),
-        ocr: openOcr,
-        setColor,
-        setWidth,
-        deleteSelected: deleteSelectedAnnotation,
-        replaceImage: () => replaceInput.current?.click(),
-        removeImage: () => updateSelectedImage({ mode: 'delete' }),
-        resetImage: resetSelectedImage,
-      }}
-    />
-  );
+  const toolbarProps: ToolbarProps = {
+    hasDoc: !!pdf,
+    tool,
+    setTool,
+    canUndo: hist.canUndo,
+    canRedo: hist.canRedo,
+    scale,
+    query,
+    setQuery,
+    hitCount: hits.length,
+    hitIndex,
+    stepHit,
+    selected,
+    toolColor: drawStyle.color,
+    style: drawStyle,
+    redactCount,
+    pageSelectionSize: pageSel.size,
+    canMoveUp: t[0] > 0,
+    canMoveDown: t[t.length - 1] < pageTotal - 1,
+    searchRef,
+    protectedDoc: !!exportPassword,
+    canInstall: pwa.canInstall,
+    onInstall: pwa.install,
+    actions: {
+      open: () => openInput.current?.click(),
+      save,
+      merge: () => mergeInput.current?.click(),
+      undo: hist.undo,
+      redo: hist.redo,
+      zoom: (d) => zoomBy(d > 0 ? 1.2 : 1 / 1.2),
+      fit: fitWidth,
+      rotate,
+      remove: removePages,
+      duplicate,
+      blank: addBlank,
+      move: moveBy,
+      extract,
+      highlightSelection,
+      addImage: () => imageInput.current?.click(),
+      signature: () => setDialog('signature'),
+      applyRedactions,
+      stamp: () => setDialog('stamp'),
+      security: () => setDialog('security'),
+      ocr: openOcr,
+      setColor,
+      setWidth,
+      deleteSelected: deleteSelectedAnnotation,
+      replaceImage: () => replaceInput.current?.click(),
+      removeImage: () => updateSelectedImage({ mode: 'delete' }),
+      resetImage: resetSelectedImage,
+    },
+    toolsOpen,
+    onToggleTools: () => setToolsOpen((o) => !o),
+  };
 
   return (
     <div
@@ -956,13 +1000,14 @@ export default function App() {
         openFile(e.dataTransfer.files[0]);
       }}
     >
-      {toolbar}
+      <Toolbar {...toolbarProps} />
       <input ref={openInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
       <input ref={mergeInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { merge(e.target.files?.[0]); e.target.value = ''; }} />
       <input ref={replaceInput} type="file" accept="image/*" hidden onChange={(e) => { replaceImageFile(e.target.files?.[0]); e.target.value = ''; }} />
       <input ref={imageInput} type="file" accept="image/*" hidden onChange={(e) => { addImageFile(e.target.files?.[0]); e.target.value = ''; }} />
 
       <div className="main">
+        {toolsOpen && <ToolsPanel {...toolbarProps} />}
         {pdf && present && (
           <aside className="sidebar">
             <div className="tabs">

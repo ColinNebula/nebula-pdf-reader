@@ -160,10 +160,12 @@ Open the URL Vite prints (usually http://localhost:5173).
 
 ## Using the app
 
+The tools live in a collapsible **accordion panel** on the left, in four groups: **Organize pages**, **Annotate**, **Edit content** and **Review & protect** (redaction, OCR, watermarks, passwords). Click a group's heading, or focus it and press `Enter`/`Space`, to expand or collapse it; several groups can be open at once and your choice is remembered. The panel button at the top left hides the whole panel to give the page more room, and the zoom follows the available width while it is set to *fit to width*. The top bar holds Open, Save, undo/redo, search and zoom, and a second row appears there with colour, size and delete options for whatever you're drawing or have selected.
+
 1. **Open** a PDF (button, `Ctrl+O`, or drop a file onto the window).
 2. **Navigate** with the thumbnails or by scrolling; search with `Ctrl+F`.
-3. **Annotate** by choosing a tool in the second toolbar row, then dragging on the page. Press `Esc` to go back to the select tool.
-4. **Reorganize** pages from the thumbnail sidebar or the page buttons in the top toolbar.
+3. **Annotate** by choosing a tool in the **Annotate** group of the tools panel, then dragging on the page. Press `Esc` to go back to the select tool.
+4. **Reorganize** pages from the thumbnail sidebar and the **Organize pages** group.
 5. **Redact** with the *Redact* tool, then press *Apply* to make it permanent.
 6. **Save** (`Ctrl+S`) to download `yourfile-edited.pdf`. Your original file is never modified.
 
@@ -268,7 +270,8 @@ src/
 │   ├── fontSources.ts       # Lazy loading of the bundled font files
 │   └── geometry.ts          # Annotation bounds and transforms
 └── components/
-    ├── Toolbar.tsx
+    ├── Toolbar.tsx          # Top bar: file actions, undo/redo, search, zoom, options for the selection
+    ├── ToolsPanel.tsx       # Accordion panel of tool groups
     ├── PageView.tsx         # Canvas + text layer + annotation overlay per page
     ├── AnnotationLayer.tsx  # SVG overlay: drawing, selecting, moving, resizing
     ├── Thumbnail.tsx
